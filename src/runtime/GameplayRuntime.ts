@@ -1,12 +1,20 @@
-import { createDefaultHud, getActiveScene } from '../engine/commandDispatcher';
+import {
+  createDefaultHud,
+  generateId,
+  getActiveScene,
+} from '../engine/commandDispatcher';
 import type {
   AudioSourceComponent,
   CameraComponent,
   CharacterControllerComponent,
   DialogueTriggerComponent,
+  EnemyAIComponent,
   EventGraphComponent,
+  HealthComponent,
   LightComponent,
   ParticlePreset,
+  PortalTriggerComponent,
+  ProjectileComponent,
   RigidBodyComponent,
   ScriptComponent,
   SpriteRendererComponent,
@@ -17,6 +25,7 @@ import type {
   DialogueNode,
   EntityNode,
   HudConfig,
+  PrefabAsset,
   Scene,
   Vec3,
   VoksaProject,
@@ -35,15 +44,26 @@ import {
   type ScriptRuntimeContext,
 } from './ScriptRunner';
 
+const SAVE_SLOT_KEY = 'voksa_game_save_slot_1';
+
 interface EntitySimState {
   velocity: Vec3;
+  knockbackVel: Vec3;
   grounded: boolean;
   coyoteTimerMs: number;
   jumpBufferMs: number;
   attackTimerMs: number;
+  invincibilityMs: number;
+  hurtFlashMs: number;
+  originalTint: string | null;
+  spawnOrigin: Vec3 | null;
+  patrolDir: 1 | -1;
+  projectileAge: number;
   facingDir: 'left' | 'right' | 'up' | 'down';
   activeTriggers: Set<string>;
 }
+
+export type GameStatus = 'playing' | 'game_over' | 'victory';
 
 export interface ActiveDialogueState {
   assetId: string;
@@ -55,6 +75,10 @@ export interface RuntimeUiSnapshot {
   hud: HudConfig;
   activeDialogue: ActiveDialogueState | null;
   interactPrompt: string | null;
+  gameStatus: GameStatus;
+  activeSceneName: string;
+  sceneFadeActive: boolean;
+  statusToast: string | null;
 }
 
 export interface GameplayRuntimeHooks {
@@ -71,6 +95,7 @@ export interface GameplayRuntimeHooks {
     count?: number,
     preset?: ParticlePreset
   ) => void;
+  onSceneGraphChanged?: () => void;
   onUiChange?: (snapshot: RuntimeUiSnapshot) => void;
 }
 
@@ -117,6 +142,10 @@ export class GameplayRuntime {
   private hooks: GameplayRuntimeHooks;
   private activeDialogue: ActiveDialogueState | null = null;
   private interactPrompt: string | null = null;
+  private gameStatus: GameStatus = 'playing';
+  private sceneFadeTimerMs = 0;
+  private statusToast: string | null = null;
+  private statusToastTimerMs = 0;
   private lastUiSignature = '';
 
   constructor(hooks: GameplayRuntimeHooks = {}) {
@@ -129,6 +158,10 @@ export class GameplayRuntime {
     this.started = false;
     this.activeDialogue = null;
     this.interactPrompt = null;
+    this.gameStatus = 'playing';
+    this.sceneFadeTimerMs = 0;
+    this.statusToast = null;
+    this.statusToastTimerMs = 0;
     this.lastUiSignature = '';
   }
 
@@ -139,9 +172,16 @@ export class GameplayRuntime {
     return project.hud;
   }
 
+  private showStatusToast(message: string, durationMs = 2000): void {
+    this.statusToast = message;
+    this.statusToastTimerMs = durationMs;
+  }
+
   private emitUiIfChanged(project: VoksaProject): void {
     const hud = this.ensureHud(project);
-    const sig = `${hud.enabled}:${hud.hpCurrent}/${hud.hpMax}:${hud.scoreValue}:${hud.bannerText}:${this.activeDialogue?.assetId ?? ''}:${this.activeDialogue?.node.id ?? ''}:${this.interactPrompt ?? ''}`;
+    const scene = getActiveScene(project);
+    const fadeActive = this.sceneFadeTimerMs > 0;
+    const sig = `${hud.enabled}:${hud.hpCurrent}/${hud.hpMax}:${hud.scoreValue}:${hud.bannerText}:${this.activeDialogue?.assetId ?? ''}:${this.activeDialogue?.node.id ?? ''}:${this.interactPrompt ?? ''}:${this.gameStatus}:${scene.name}:${fadeActive}:${this.statusToast ?? ''}`;
     if (sig === this.lastUiSignature) return;
     this.lastUiSignature = sig;
     this.hooks.onUiChange?.({
@@ -153,7 +193,229 @@ export class GameplayRuntime {
           }
         : null,
       interactPrompt: this.interactPrompt,
+      gameStatus: this.gameStatus,
+      activeSceneName: scene.name,
+      sceneFadeActive: fadeActive,
+      statusToast: this.statusToast,
     });
+  }
+
+  spawnPrefab(
+    project: VoksaProject,
+    prefabId: string,
+    position?: Vec3,
+    patchProjectile?: Partial<ProjectileComponent>
+  ): EntityNode | null {
+    const asset = project.assets[prefabId] as PrefabAsset | undefined;
+    if (!asset || asset.kind !== 'prefab') return null;
+
+    const scene = getActiveScene(project);
+    const newId = generateId('spawn');
+    const clonedTemplate = JSON.parse(JSON.stringify(asset.template)) as PrefabAsset['template'];
+    const components = clonedTemplate.components.map((c) => {
+      const next = { ...c, id: generateId('cmp') };
+      if (next.type === 'Projectile' && patchProjectile) {
+        Object.assign(next, patchProjectile);
+      }
+      return next;
+    });
+
+    const entity: EntityNode = {
+      id: newId,
+      name: clonedTemplate.name,
+      parentId: null,
+      childIds: [],
+      visible: true,
+      locked: false,
+      transform: {
+        position: position ? [...position] : [...clonedTemplate.transform.position],
+        rotation: [...clonedTemplate.transform.rotation],
+        scale: [...clonedTemplate.transform.scale],
+      },
+      components,
+    };
+
+    scene.entities[newId] = entity;
+    scene.rootIds.push(newId);
+    this.hooks.onSceneGraphChanged?.();
+    return entity;
+  }
+
+  applyDamage(
+    project: VoksaProject,
+    target: EntityNode,
+    amount: number,
+    knockbackDirX = 0,
+    knockbackForce = 4.5
+  ): boolean {
+    const health = target.components.find(
+      (c): c is HealthComponent => c.type === 'Health' && c.enabled
+    );
+    if (!health || amount <= 0) return false;
+
+    const sim = this.getSimState(target.id);
+    if (sim.invincibilityMs > 0) return false;
+
+    health.current = Math.max(0, health.current - amount);
+    sim.invincibilityMs = Math.max(80, health.invincibilityMs || 400);
+    sim.hurtFlashMs = 150;
+
+    const sprite = target.components.find(
+      (c): c is SpriteRendererComponent => c.type === 'SpriteRenderer'
+    );
+    if (sprite) {
+      if (sim.originalTint === null) sim.originalTint = sprite.tint || '#ffffff';
+      sprite.tint = '#f87171';
+    }
+
+    if (knockbackDirX !== 0 && knockbackForce > 0) {
+      sim.knockbackVel = [
+        Math.sign(knockbackDirX) * knockbackForce,
+        Math.max(2.6, knockbackForce * 0.55),
+        0,
+      ];
+    }
+
+    if (health.syncWithHud) {
+      const hud = this.ensureHud(project);
+      hud.hpCurrent = health.current;
+      hud.hpMax = health.max;
+    }
+
+    this.hooks.onSpawnParticleBurst?.(target.id, 14, 'explosion');
+    this.hooks.onPlayRetroSfx?.(health.current <= 0 ? 'explosion' : 'attack');
+
+    if (health.current <= 0) {
+      const isPlayer = target.components.some(
+        (c) => c.type === 'CharacterController' && c.enabled
+      );
+      if (isPlayer) {
+        this.gameStatus = 'game_over';
+        this.hooks.onLog?.('warn', 'Combat', `${target.name} defeated — Game Over.`);
+      } else {
+        const hud = this.ensureHud(project);
+        if (health.scoreOnDefeat > 0) {
+          hud.scoreValue += health.scoreOnDefeat;
+          this.hooks.onPlayRetroSfx?.('coin');
+        }
+        if (health.dropPrefabId) {
+          this.spawnPrefab(project, health.dropPrefabId, target.transform.position);
+        }
+        if (health.destroyOnZero) {
+          target.visible = false;
+        }
+        this.hooks.onLog?.(
+          'info',
+          'Combat',
+          `Defeated ${target.name} (+${health.scoreOnDefeat} score).`
+        );
+      }
+    }
+
+    this.emitUiIfChanged(project);
+    return true;
+  }
+
+  transitionToScene(
+    project: VoksaProject,
+    targetSceneId: string,
+    spawnPos?: Vec3
+  ): boolean {
+    const destScene = project.scenes.find((s) => s.id === targetSceneId);
+    if (!destScene) return false;
+
+    const hud = this.ensureHud(project);
+    project.activeSceneId = destScene.id;
+    this.simStates.clear();
+    this.activeDialogue = null;
+    this.interactPrompt = null;
+    this.started = false;
+    this.sceneFadeTimerMs = 450;
+
+    // Position and sync Player health in target scene
+    for (const ent of Object.values(destScene.entities)) {
+      const hasCtrl = ent.components.some(
+        (c) => c.type === 'CharacterController' && c.enabled
+      );
+      if (hasCtrl) {
+        if (spawnPos) {
+          ent.transform.position = [...spawnPos];
+        }
+        const hp = ent.components.find(
+          (c): c is HealthComponent => c.type === 'Health' && c.syncWithHud
+        );
+        if (hp) {
+          hp.current = Math.max(1, Math.min(hp.max, hud.hpCurrent));
+        }
+      }
+    }
+
+    this.hooks.onPlayRetroSfx?.('checkpoint');
+    this.showStatusToast(`Entered ${destScene.name}`);
+    this.hooks.onLog?.('info', 'Portal', `Transitioned to scene "${destScene.name}".`);
+    this.hooks.onSceneGraphChanged?.();
+    this.emitUiIfChanged(project);
+    return true;
+  }
+
+  saveGameSlot(project: VoksaProject): boolean {
+    if (typeof localStorage === 'undefined') return false;
+    const scene = getActiveScene(project);
+    const player = Object.values(scene.entities).find((e) =>
+      e.components.some((c) => c.type === 'CharacterController' && c.enabled)
+    );
+    const hud = this.ensureHud(project);
+    const payload = {
+      activeSceneId: project.activeSceneId,
+      playerPos: player ? [...player.transform.position] : [0, 0, 0],
+      hpCurrent: hud.hpCurrent,
+      scoreValue: hud.scoreValue,
+      savedAt: Date.now(),
+    };
+    try {
+      localStorage.setItem(SAVE_SLOT_KEY, JSON.stringify(payload));
+      this.hooks.onPlayRetroSfx?.('coin');
+      this.showStatusToast('Saved to Slot 1 [F5]');
+      this.emitUiIfChanged(project);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  loadGameSlot(project: VoksaProject): boolean {
+    if (typeof localStorage === 'undefined') return false;
+    try {
+      const raw = localStorage.getItem(SAVE_SLOT_KEY);
+      if (!raw) {
+        this.showStatusToast('Save Slot 1 is empty');
+        this.emitUiIfChanged(project);
+        return false;
+      }
+      const saved = JSON.parse(raw) as {
+        activeSceneId: string;
+        playerPos: Vec3;
+        hpCurrent: number;
+        scoreValue: number;
+      };
+      const hud = this.ensureHud(project);
+      hud.hpCurrent = saved.hpCurrent ?? hud.hpMax;
+      hud.scoreValue = saved.scoreValue ?? 0;
+      this.gameStatus = 'playing';
+
+      const ok = this.transitionToScene(
+        project,
+        saved.activeSceneId,
+        saved.playerPos
+      );
+      if (ok) {
+        this.showStatusToast('Loaded Save Slot 1 [F9]');
+        this.emitUiIfChanged(project);
+      }
+      return ok;
+    } catch {
+      return false;
+    }
   }
 
   startDialogue(project: VoksaProject, assetId: string): boolean {
@@ -229,10 +491,17 @@ export class GameplayRuntime {
     if (!state) {
       state = {
         velocity: [0, 0, 0],
+        knockbackVel: [0, 0, 0],
         grounded: false,
         coyoteTimerMs: 0,
         jumpBufferMs: 0,
         attackTimerMs: 0,
+        invincibilityMs: 0,
+        hurtFlashMs: 0,
+        originalTint: null,
+        spawnOrigin: null,
+        patrolDir: 1,
+        projectileAge: 0,
         facingDir: 'right',
         activeTriggers: new Set<string>(),
       };
@@ -318,6 +587,25 @@ export class GameplayRuntime {
       startDialogue: (dialogueAssetId) => {
         this.startDialogue(project, dialogueAssetId);
       },
+      spawnPrefab: (prefabId, pos) =>
+        this.spawnPrefab(project, prefabId, pos ?? entity.transform.position),
+      damage: (targetId, amount) => {
+        const tgt = scene.entities[targetId];
+        if (tgt) this.applyDamage(project, tgt, amount);
+      },
+      loadScene: (sceneId, spawnPos) => {
+        this.transitionToScene(project, sceneId, spawnPos);
+      },
+      victory: () => {
+        this.gameStatus = 'victory';
+        this.hooks.onPlayRetroSfx?.('checkpoint');
+        this.emitUiIfChanged(project);
+      },
+      gameOver: () => {
+        this.gameStatus = 'game_over';
+        this.hooks.onPlayRetroSfx?.('explosion');
+        this.emitUiIfChanged(project);
+      },
     };
   }
 
@@ -392,6 +680,35 @@ export class GameplayRuntime {
         );
         break;
       }
+      case 'SPAWN_PREFAB': {
+        const [prefabId, posRaw] = rule.actionValue.split('@');
+        const pos = posRaw
+          ? parseVec3String(posRaw, target.transform.position)
+          : target.transform.position;
+        this.spawnPrefab(project, prefabId.trim(), pos);
+        break;
+      }
+      case 'DAMAGE_ENTITY': {
+        const dmg = parseFloat(rule.actionValue) || 15;
+        this.applyDamage(project, target, dmg);
+        break;
+      }
+      case 'LOAD_SCENE': {
+        if (rule.actionValue.trim()) {
+          this.transitionToScene(project, rule.actionValue.trim());
+        }
+        break;
+      }
+      case 'TRIGGER_VICTORY':
+        this.gameStatus = 'victory';
+        this.hooks.onPlayRetroSfx?.('checkpoint');
+        this.emitUiIfChanged(project);
+        break;
+      case 'TRIGGER_GAME_OVER':
+        this.gameStatus = 'game_over';
+        this.hooks.onPlayRetroSfx?.('explosion');
+        this.emitUiIfChanged(project);
+        break;
       case 'ADD_SCORE': {
         const delta = parseFloat(rule.actionValue) || 10;
         const hud = this.ensureHud(project);
@@ -478,15 +795,43 @@ export class GameplayRuntime {
   }
 
   step(project: VoksaProject, input: RuntimeInputState, dt: number): void {
+    // Quick Save [F5] / Load [F9] in Play Mode
+    if (input.keysPressedThisFrame.has('F5')) {
+      this.saveGameSlot(project);
+    } else if (input.keysPressedThisFrame.has('F9')) {
+      this.loadGameSlot(project);
+      return;
+    }
+
+    if (this.sceneFadeTimerMs > 0) {
+      this.sceneFadeTimerMs = Math.max(0, this.sceneFadeTimerMs - dt * 1000);
+    }
+    if (this.statusToastTimerMs > 0) {
+      this.statusToastTimerMs = Math.max(0, this.statusToastTimerMs - dt * 1000);
+      if (this.statusToastTimerMs <= 0) this.statusToast = null;
+    }
+
+    if (this.gameStatus !== 'playing') {
+      this.emitUiIfChanged(project);
+      return;
+    }
+
     const scene = getActiveScene(project);
     const entities = Object.values(scene.entities);
 
-    // 1. One-time onStart hooks & AudioSource playOnStart
+    // 1. One-time onStart hooks, Health->HUD initial sync & AudioSource playOnStart
     if (!this.started) {
       this.started = true;
-      this.emitUiIfChanged(project);
       for (const entity of entities) {
         if (!entity.visible) continue;
+        const hp = entity.components.find(
+          (c): c is HealthComponent => c.type === 'Health' && c.enabled && c.syncWithHud
+        );
+        if (hp) {
+          const hud = this.ensureHud(project);
+          hud.hpCurrent = hp.current;
+          hud.hpMax = hp.max;
+        }
         this.fireEventRules(project, scene, entity, 'onStart');
         for (const comp of entity.components) {
           if (comp.type === 'AudioSource' && comp.enabled && comp.playOnStart && comp.assetId) {
@@ -506,6 +851,26 @@ export class GameplayRuntime {
               );
             }
           }
+        }
+      }
+      this.emitUiIfChanged(project);
+    }
+
+    // Tick invincibility & hurt flash timers for all entities
+    for (const entity of entities) {
+      const sim = this.simStates.get(entity.id);
+      if (!sim) continue;
+      if (sim.invincibilityMs > 0) {
+        sim.invincibilityMs = Math.max(0, sim.invincibilityMs - dt * 1000);
+      }
+      if (sim.hurtFlashMs > 0) {
+        sim.hurtFlashMs = Math.max(0, sim.hurtFlashMs - dt * 1000);
+        if (sim.hurtFlashMs <= 0 && sim.originalTint !== null) {
+          const sprite = entity.components.find(
+            (c): c is SpriteRendererComponent => c.type === 'SpriteRenderer'
+          );
+          if (sprite) sprite.tint = sim.originalTint;
+          sim.originalTint = null;
         }
       }
     }
@@ -529,7 +894,7 @@ export class GameplayRuntime {
       return;
     }
 
-    // 2. Character Controllers & RigidBodies
+    // 2. Character Controllers, Enemy AI, Projectiles & RigidBodies
     for (const entity of entities) {
       if (!entity.visible) continue;
 
@@ -543,6 +908,22 @@ export class GameplayRuntime {
         continue;
       }
 
+      const enemyAi = entity.components.find(
+        (c): c is EnemyAIComponent => c.type === 'EnemyAI' && c.enabled
+      );
+      if (enemyAi) {
+        this.stepEnemyAI(project, scene, entity, enemyAi, dt);
+        continue;
+      }
+
+      const projectile = entity.components.find(
+        (c): c is ProjectileComponent => c.type === 'Projectile' && c.enabled
+      );
+      if (projectile) {
+        this.stepProjectile(project, scene, entity, projectile, dt);
+        continue;
+      }
+
       const rb = entity.components.find(
         (c): c is RigidBodyComponent =>
           c.type === 'RigidBody' && c.enabled && c.bodyType === 'dynamic'
@@ -551,7 +932,11 @@ export class GameplayRuntime {
         const sim = this.getSimState(entity.id);
         const g = (project.settings.gravity ?? -20) * rb.gravityScale;
         sim.velocity[1] += g * dt;
-        const { solids } = collectSceneColliders(scene, entity.id);
+        const { solids: rawSolids } = collectSceneColliders(scene, entity.id);
+    // Do not treat EnemyAI hurtboxes as solid platforms so contact damage + knockback fires cleanly
+    const solids = rawSolids.filter(
+      (s) => !scene.entities[s.entityId]?.components.some((c) => c.type === 'EnemyAI' && c.enabled)
+    );
         const result = moveAndSlide(
           scene,
           entity,
@@ -616,6 +1001,33 @@ export class GameplayRuntime {
                 this.startDialogue(project, dlgComp.dialogueAssetId);
               }
             }
+
+            const portal = triggerEntity?.components.find(
+              (c): c is PortalTriggerComponent => c.type === 'PortalTrigger' && c.enabled
+            );
+            if (portal && actor.components.some((c) => c.type === 'CharacterController' && c.enabled)) {
+              const triggered =
+                !portal.requireInteract ||
+                input.keysPressedThisFrame.has(portal.interactKey || 'KeyE');
+              if (portal.requireInteract && !triggered) {
+                nextInteractPrompt = portal.promptText || 'Press [E] to Enter Portal';
+              } else if (triggered) {
+                if (portal.isVictoryGoal) {
+                  this.gameStatus = 'victory';
+                  this.hooks.onPlayRetroSfx?.('checkpoint');
+                  this.hooks.onSpawnParticleBurst?.(triggerEntity.id, 36, 'explosion');
+                  this.emitUiIfChanged(project);
+                  return;
+                } else if (portal.targetSceneId) {
+                  this.transitionToScene(
+                    project,
+                    portal.targetSceneId,
+                    portal.spawnPosition
+                  );
+                  return;
+                }
+              }
+            }
           }
         }
 
@@ -670,6 +1082,190 @@ export class GameplayRuntime {
     this.emitUiIfChanged(project);
   }
 
+  private performMeleeHitCheck(
+    project: VoksaProject,
+    scene: Scene,
+    attacker: EntityNode,
+    ctrl: CharacterControllerComponent,
+    sim: EntitySimState
+  ): void {
+    const dirX = sim.facingDir === 'left' ? -1 : 1;
+    const range = Math.max(0.5, ctrl.attackRange ?? 1.35);
+    const dmg = Math.max(1, ctrl.attackDamage ?? 25);
+    const kb = ctrl.attackKnockback ?? 5.5;
+    const [ax, ay, az] = attacker.transform.position;
+
+    const hitBox = {
+      entityId: attacker.id,
+      minX: dirX > 0 ? ax : ax - range,
+      maxX: dirX > 0 ? ax + range : ax,
+      minY: ay - 0.1,
+      maxY: ay + 1.35,
+      minZ: az - 0.8,
+      maxZ: az + 0.8,
+      isTrigger: true,
+      source: 'collider' as const,
+    };
+
+    for (const target of Object.values(scene.entities)) {
+      if (!target.visible || target.id === attacker.id) continue;
+      if (!target.components.some((c) => c.type === 'Health' && c.enabled)) continue;
+      const targetBox = getCharacterAabb(scene, target);
+      if (aabbIntersects(hitBox, targetBox)) {
+        this.applyDamage(project, target, dmg, dirX, kb);
+      }
+    }
+  }
+
+  private stepEnemyAI(
+    project: VoksaProject,
+    scene: Scene,
+    enemy: EntityNode,
+    ai: EnemyAIComponent,
+    dt: number
+  ): void {
+    const sim = this.getSimState(enemy.id);
+    if (!sim.spawnOrigin) {
+      sim.spawnOrigin = [...enemy.transform.position];
+    }
+
+    const player = Object.values(scene.entities).find(
+      (e) =>
+        e.visible &&
+        e.components.some((c) => c.type === 'CharacterController' && c.enabled)
+    );
+
+    let desiredVx = 0;
+    if (ai.behavior !== 'stationary') {
+      let chasing = false;
+      if (ai.behavior === 'chase' && player) {
+        const dx = player.transform.position[0] - enemy.transform.position[0];
+        const dy = player.transform.position[1] - enemy.transform.position[1];
+        if (Math.hypot(dx, dy) <= ai.detectRange && Math.abs(dx) > 0.2) {
+          chasing = true;
+          sim.patrolDir = dx > 0 ? 1 : -1;
+          desiredVx = sim.patrolDir * ai.moveSpeed * 1.2;
+        }
+      }
+      if (!chasing) {
+        const offsetFromOrigin = enemy.transform.position[0] - sim.spawnOrigin[0];
+        if (offsetFromOrigin >= ai.patrolDistance) sim.patrolDir = -1;
+        else if (offsetFromOrigin <= -ai.patrolDistance) sim.patrolDir = 1;
+        desiredVx = sim.patrolDir * ai.moveSpeed;
+      }
+    }
+
+    if (Math.abs(sim.knockbackVel[0]) > 0.05 || Math.abs(sim.knockbackVel[1]) > 0.05) {
+      sim.velocity[1] = Math.max(sim.velocity[1], sim.knockbackVel[1]);
+      sim.knockbackVel[1] = 0;
+      sim.knockbackVel[0] *= Math.exp(-8 * dt);
+    } else {
+      sim.knockbackVel[0] = 0;
+    }
+
+    sim.velocity[0] = desiredVx + sim.knockbackVel[0];
+    sim.velocity[1] += ai.gravity * dt;
+
+    // Exclude player from enemy solid blockers so contact damage overlap succeeds
+    const { solids } = collectSceneColliders(scene, enemy.id);
+    const filteredSolids = player
+      ? solids.filter((s) => s.entityId !== player.id)
+      : solids;
+
+    const result = moveAndSlide(
+      scene,
+      enemy,
+      [sim.velocity[0] * dt, sim.velocity[1] * dt, 0],
+      filteredSolids
+    );
+    enemy.transform.position = result.position;
+    sim.grounded = result.grounded;
+    if (result.grounded && sim.velocity[1] < 0) sim.velocity[1] = 0;
+    if (result.hitWallX) sim.patrolDir = sim.patrolDir === 1 ? -1 : 1;
+
+    const sprite = enemy.components.find(
+      (c): c is SpriteRendererComponent => c.type === 'SpriteRenderer' && c.enabled
+    );
+    if (sprite && ai.autoFlipX && desiredVx !== 0) {
+      sprite.flipX = desiredVx < 0;
+    }
+
+    // Contact damage against Player
+    if (player && ai.contactDamage > 0) {
+      const enemyBox = getCharacterAabb(scene, enemy);
+      const playerBox = getCharacterAabb(scene, player);
+      if (aabbIntersects(enemyBox, playerBox)) {
+        const kbDir =
+          player.transform.position[0] >= enemy.transform.position[0] ? 1 : -1;
+        this.applyDamage(project, player, ai.contactDamage, kbDir, ai.knockbackForce);
+      }
+    }
+  }
+
+  private stepProjectile(
+    project: VoksaProject,
+    scene: Scene,
+    proj: EntityNode,
+    comp: ProjectileComponent,
+    dt: number
+  ): void {
+    const sim = this.getSimState(proj.id);
+    sim.projectileAge += dt;
+    if (sim.projectileAge >= comp.lifetime) {
+      proj.visible = false;
+      return;
+    }
+
+    proj.transform.position[0] += comp.direction[0] * comp.speed * dt;
+    proj.transform.position[1] += comp.direction[1] * comp.speed * dt;
+    proj.transform.position[2] += comp.direction[2] * comp.speed * dt;
+
+    const projBox = {
+      entityId: proj.id,
+      minX: proj.transform.position[0] - 0.22,
+      maxX: proj.transform.position[0] + 0.22,
+      minY: proj.transform.position[1] - 0.22,
+      maxY: proj.transform.position[1] + 0.22,
+      minZ: proj.transform.position[2] - 0.4,
+      maxZ: proj.transform.position[2] + 0.4,
+      isTrigger: true,
+      source: 'collider' as const,
+    };
+
+    // Hit opposing Health targets
+    for (const target of Object.values(scene.entities)) {
+      if (!target.visible || target.id === proj.id) continue;
+      if (!target.components.some((c) => c.type === 'Health' && c.enabled)) continue;
+      const targetIsPlayer = target.components.some(
+        (c) => c.type === 'CharacterController' && c.enabled
+      );
+      if (comp.owner === 'player' && targetIsPlayer) continue;
+      if (comp.owner === 'enemy' && !targetIsPlayer) continue;
+
+      if (aabbIntersects(projBox, getCharacterAabb(scene, target))) {
+        this.applyDamage(project, target, comp.damage, comp.direction[0] || 1, 4.0);
+        if (comp.destroyOnHit) proj.visible = false;
+        return;
+      }
+    }
+
+    // Hit solid world tiles / walls
+    if (comp.destroyOnHit) {
+      const { solids } = collectSceneColliders(scene, proj.id);
+      for (const s of solids) {
+        const hitEnt = scene.entities[s.entityId];
+        const isPlayerSolid = hitEnt?.components.some(
+          (c) => c.type === 'CharacterController'
+        );
+        if (comp.owner === 'player' && isPlayerSolid) continue;
+        if (aabbIntersects(projBox, s)) {
+          proj.visible = false;
+          return;
+        }
+      }
+    }
+  }
+
   private invokeScriptTrigger(
     project: VoksaProject,
     scene: Scene,
@@ -717,26 +1313,54 @@ export class GameplayRuntime {
           input.keysPressedThisFrame.has('ArrowUp')));
     const attackPressed =
       input.keysPressedThisFrame.has('KeyJ') ||
-      input.keysPressedThisFrame.has('KeyK') ||
       input.keysPressedThisFrame.has('Enter');
+    const firePressed = input.keysPressedThisFrame.has('KeyK');
 
     if (attackPressed && sim.attackTimerMs <= 0) {
       sim.attackTimerMs = Math.max(80, ctrl.attackDurationMs || 280);
       this.hooks.onPlayRetroSfx?.('attack');
       this.hooks.onSpawnParticleBurst?.(entity.id, 12, 'embers');
+      this.performMeleeHitCheck(project, scene, entity, ctrl, sim);
+    }
+    if (firePressed && ctrl.projectilePrefabId) {
+      const dirX = sim.facingDir === 'left' ? -1 : 1;
+      this.spawnPrefab(
+        project,
+        ctrl.projectilePrefabId,
+        [
+          entity.transform.position[0] + dirX * 0.65,
+          entity.transform.position[1] + 0.55,
+          entity.transform.position[2],
+        ],
+        { direction: [dirX, 0, 0], owner: 'player' }
+      );
+      this.hooks.onPlayRetroSfx?.('attack');
     }
     if (sim.attackTimerMs > 0) {
       sim.attackTimerMs = Math.max(0, sim.attackTimerMs - dt * 1000);
     }
 
+    // Apply decaying knockback velocity
+    if (Math.abs(sim.knockbackVel[0]) > 0.05 || Math.abs(sim.knockbackVel[1]) > 0.05) {
+      sim.velocity[1] = Math.max(sim.velocity[1], sim.knockbackVel[1]);
+      sim.knockbackVel[1] = 0;
+      sim.knockbackVel[0] *= Math.exp(-9 * dt);
+    } else {
+      sim.knockbackVel[0] = 0;
+    }
+
     const moveX = (right ? 1 : 0) - (left ? 1 : 0);
     const moveYOrZ = (down ? 1 : 0) - (up ? 1 : 0);
 
-    const { solids } = collectSceneColliders(scene, entity.id);
+    const { solids: rawSolids } = collectSceneColliders(scene, entity.id);
+    // Do not treat EnemyAI hurtboxes as solid platforms so contact damage + knockback fires cleanly
+    const solids = rawSolids.filter(
+      (s) => !scene.entities[s.entityId]?.components.some((c) => c.type === 'EnemyAI' && c.enabled)
+    );
     let moving = false;
 
     if (ctrl.mode === 'platformer') {
-      sim.velocity[0] = moveX * ctrl.moveSpeed;
+      sim.velocity[0] = moveX * ctrl.moveSpeed + sim.knockbackVel[0];
       sim.velocity[2] = 0;
       moving = moveX !== 0;
 

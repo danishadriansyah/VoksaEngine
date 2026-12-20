@@ -34,12 +34,13 @@ describe('Phase 2 Physics, Tilemap Auto-Colliders & GameplayRuntime', () => {
     const scene = getActiveScene(project);
     const { solids, triggers } = collectSceneColliders(scene, 'ent_hero_sprite');
 
-    // Starter tilemap has >20 painted tiles + Elder Shrine & Checkpoint triggers
+    // Starter tilemap has >20 painted tiles + Elder Shrine, Checkpoint & Portal triggers
     const tilemapColliders = solids.filter((s) => s.source === 'tilemap');
     expect(tilemapColliders.length).toBeGreaterThan(20);
-    expect(triggers.length).toBe(2);
+    expect(triggers.length).toBe(3);
     expect(triggers.map((t) => t.entityId)).toContain('ent_arcane_checkpoint');
     expect(triggers.map((t) => t.entityId)).toContain('ent_elder_shrine');
+    expect(triggers.map((t) => t.entityId)).toContain('ent_level2_portal');
   });
 
   it('runs platformer gravity, landing, WASD walk, jump, flipX, and attack tag binding', () => {
@@ -121,8 +122,8 @@ describe('Phase 2 Physics, Tilemap Auto-Colliders & GameplayRuntime', () => {
 
     expect(lightComp.intensity).toBe(4.5);
 
-    // Place hero right inside Arcane Checkpoint trigger at (6.5, 2.5, 0)
-    hero.transform.position = [6.5, 2.6, 0];
+    // Place hero right inside Arcane Checkpoint trigger at (6.2, 2.5, 0)
+    hero.transform.position = [6.2, 2.6, 0];
     runtime.step(project, makeInput(), 1 / 60);
 
     expect(lightComp.intensity).toBe(12);
@@ -237,7 +238,7 @@ describe('Phase 2 Physics, Tilemap Auto-Colliders & GameplayRuntime', () => {
       runtime.step(project, makeInput(), 1 / 30);
     }
 
-    // Camera X should smoothly clamp to boundsMax[0] = 6
-    expect(cam.transform.position[0]).toBeCloseTo(6, 1);
+    // Camera X should smoothly clamp to boundsMax[0] = 7
+    expect(cam.transform.position[0]).toBeCloseTo(7, 1);
   });
 });

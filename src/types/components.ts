@@ -9,6 +9,10 @@ export type ComponentType =
   | 'Collider'
   | 'RigidBody'
   | 'CharacterController'
+  | 'Health'
+  | 'EnemyAI'
+  | 'Projectile'
+  | 'PortalTrigger'
   | 'EventGraph'
   | 'ParticleEmitter'
   | 'DialogueTrigger'
@@ -124,11 +128,60 @@ export interface CharacterControllerComponent extends BaseComponent {
   jumpForce: number;
   gravity: number;
   attackDurationMs: number;
+  attackDamage?: number;
+  attackRange?: number;
+  attackKnockback?: number;
+  projectilePrefabId?: string | null;
   idleTag: string;
   walkTag: string;
   jumpTag: string;
   attackTag: string;
   autoFlipX: boolean;
+}
+
+export interface HealthComponent extends BaseComponent {
+  type: 'Health';
+  current: number;
+  max: number;
+  invincibilityMs: number;
+  syncWithHud: boolean;
+  destroyOnZero: boolean;
+  scoreOnDefeat: number;
+  dropPrefabId: string | null;
+}
+
+export type EnemyBehavior = 'patrol' | 'chase' | 'stationary';
+
+export interface EnemyAIComponent extends BaseComponent {
+  type: 'EnemyAI';
+  behavior: EnemyBehavior;
+  moveSpeed: number;
+  patrolDistance: number;
+  detectRange: number;
+  contactDamage: number;
+  knockbackForce: number;
+  gravity: number;
+  autoFlipX: boolean;
+}
+
+export interface ProjectileComponent extends BaseComponent {
+  type: 'Projectile';
+  speed: number;
+  direction: Vec3;
+  damage: number;
+  lifetime: number;
+  owner: 'player' | 'enemy';
+  destroyOnHit: boolean;
+}
+
+export interface PortalTriggerComponent extends BaseComponent {
+  type: 'PortalTrigger';
+  targetSceneId: string;
+  spawnPosition: Vec3;
+  requireInteract: boolean;
+  interactKey: string;
+  promptText: string;
+  isVictoryGoal: boolean;
 }
 
 export type EventTriggerType =
@@ -146,6 +199,11 @@ export type EventActionType =
   | 'TOGGLE_VISIBILITY'
   | 'SET_LIGHT_INTENSITY'
   | 'SPAWN_PARTICLE_BURST'
+  | 'SPAWN_PREFAB'
+  | 'DAMAGE_ENTITY'
+  | 'LOAD_SCENE'
+  | 'TRIGGER_VICTORY'
+  | 'TRIGGER_GAME_OVER'
   | 'ADD_SCORE'
   | 'MODIFY_HP'
   | 'START_DIALOGUE'
@@ -222,6 +280,10 @@ export type EntityComponent =
   | ColliderComponent
   | RigidBodyComponent
   | CharacterControllerComponent
+  | HealthComponent
+  | EnemyAIComponent
+  | ProjectileComponent
+  | PortalTriggerComponent
   | EventGraphComponent
   | ParticleEmitterComponent
   | DialogueTriggerComponent

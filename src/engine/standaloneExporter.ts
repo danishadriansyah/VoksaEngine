@@ -71,10 +71,21 @@ export function generateStandaloneIndexHtml(
     #dlg-choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
     #controls { font: 500 11px ui-monospace, monospace; color: #b4b3bc; background: rgba(18,19,24,0.8); border: 1px solid #2f3035; padding: 4px 10px; border-radius: 6px; }
     #banner { display: none; background: rgba(61,45,37,0.92); border: 1px solid #e07a42; color: #ffb692; padding: 6px 14px; border-radius: 6px; font: 700 12px system-ui, sans-serif; }
+    #gameover { display: none; position: fixed; inset: 0; background: rgba(10,11,16,0.84); backdrop-filter: blur(4px); z-index: 30; align-items: center; justify-content: center; pointer-events: auto; }
+    #gameover-card { background: #1a1b20; border: 2px solid #e07a42; border-radius: 12px; padding: 24px; text-align: center; width: min(360px, 90vw); }
+    #gameover-title { font: 800 22px system-ui, sans-serif; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 8px; }
+    #gameover-sub { font-size: 13px; color: #b4b3bc; margin-bottom: 14px; }
   </style>
 </head>
 <body>
   <div id="stage"></div>
+  <div id="gameover">
+    <div id="gameover-card">
+      <div id="gameover-title"></div>
+      <div id="gameover-sub"></div>
+      <button id="btn-retry-end" class="btn" style="background:#e07a42;color:#1a0a00;border-color:#ffb692;padding:8px 18px;" type="button">Play Again</button>
+    </div>
+  </div>
   <div id="hud">
     <div class="hud-top">
       <div id="hp-panel" class="panel hp-wrap">
@@ -97,7 +108,7 @@ export function generateStandaloneIndexHtml(
         <div id="dlg-text"></div>
         <div id="dlg-choices"></div>
       </div>
-      ${showControls ? '<div id="controls">WASD / Arrows: Move · Space / W: Jump · J: Attack · E: Talk · Powered by Voksa Engine</div>' : ''}
+      ${showControls ? '<div id="controls">WASD: Move · Space: Jump · J: Slash · K: Bolt · E: Talk/Portal · Powered by Voksa Engine</div>' : ''}
     </div>
   </div>
   <script src="./game-data.js"></script>
@@ -228,10 +239,11 @@ function bootGame(sourceProject) {
   const keysPressed = new Set();
   let activeDialogue = null;
   let interactPrompt = null;
+  let gameStatus = 'playing';
   let mainCamObj = null;
 
   const getSim = (id) => {
-    if (!simStates.has(id)) simStates.set(id, { vel: [0, 0, 0], grounded: false, coyote: 0, jbuf: 0, atk: 0, dir: 'right', triggers: new Set() });
+    if (!simStates.has(id)) simStates.set(id, { vel: [0, 0, 0], kb: [0, 0], grounded: false, coyote: 0, jbuf: 0, atk: 0, inv: 0, dir: 'right', origin: null, pdir: 1, triggers: new Set() });
     return simStates.get(id);
   };
 
@@ -353,6 +365,18 @@ function bootGame(sourceProject) {
     const pEl = document.getElementById('prompt');
     pEl.style.display = interactPrompt && !activeDialogue ? 'block' : 'none'; pEl.textContent = interactPrompt || '';
     const dEl = document.getElementById('dialogue');
+    const goEl = document.getElementById('gameover');
+    if (goEl) {
+      if (gameStatus === 'playing') { goEl.style.display = 'none'; }
+      else {
+        goEl.style.display = 'flex';
+        const gt = document.getElementById('gameover-title');
+        const gs = document.getElementById('gameover-sub');
+        gt.textContent = gameStatus === 'victory' ? 'Sanctum Cleared!' : 'Game Over';
+        gt.style.color = gameStatus === 'victory' ? '#ffb692' : '#f87171';
+        gs.textContent = 'Final ' + (hud.scoreLabel || 'SCORE') + ': ' + hud.scoreValue;
+      }
+    }
     if (!activeDialogue) { dEl.style.display = 'none'; return; }
     dEl.style.display = 'block';
     document.getElementById('dlg-speaker').textContent = activeDialogue.node.speaker;
@@ -512,9 +536,44 @@ function bootGame(sourceProject) {
 
   const btnMute = document.getElementById('btn-mute');
   btnMute.onclick = () => { audio.settings.muted = !audio.settings.muted; btnMute.textContent = audio.settings.muted ? 'SFX: OFF' : 'SFX: ON'; };
+  const applyDmg = (tgt, amount, kbX = 0) => {
+    const hp = tgt.components.find((c) => c.type === 'Health' && c.enabled);
+    if (!hp) return;
+    const s = getSim(tgt.id); if (s.inv > 0) return;
+    hp.current = Math.max(0, hp.current - amount);
+    s.inv = hp.invincibilityMs || 400;
+    if (kbX) s.kb = [Math.sign(kbX) * 5, 3];
+    if (hp.syncWithHud) { hud.hpCurrent = hp.current; hud.hpMax = hp.max; }
+    spawnBurst(tgt.id, 14); audio.playSfx(hp.current <= 0 ? 'explosion' : 'attack');
+    if (hp.current <= 0) {
+      if (tgt.components.some((c) => c.type === 'CharacterController')) gameStatus = 'game_over';
+      else { hud.scoreValue += hp.scoreOnDefeat || 50; if (hp.destroyOnZero) tgt.visible = false; }
+    }
+    renderHud();
+  };
+
+  const switchScene = (targetId, spawnPos) => {
+    const nextProj = cloneProject(sourceProject);
+    nextProj.activeSceneId = targetId;
+    nextProj.hud = Object.assign({}, hud);
+    const ds = getActiveScene(nextProj);
+    for (const e of Object.values(ds.entities)) {
+      if (e.components.some((c) => c.type === 'CharacterController')) {
+        if (spawnPos) e.transform.position = [...spawnPos];
+        const hp = e.components.find((c) => c.type === 'Health' && c.syncWithHud);
+        if (hp) hp.current = Math.max(1, Math.min(hp.max, hud.hpCurrent));
+      }
+    }
+    dead = true; audio.stopAll(); window.removeEventListener('keydown', onKeyDown); window.removeEventListener('keyup', onKeyUp); window.removeEventListener('resize', onResize); renderer.dispose();
+    bootGame(nextProj);
+  };
+
   const btnRestart = document.getElementById('btn-restart');
+  const btnRetryEnd = document.getElementById('btn-retry-end');
   let dead = false;
-  if (btnRestart) btnRestart.onclick = () => { dead = true; audio.stopAll(); window.removeEventListener('keydown', onKeyDown); window.removeEventListener('keyup', onKeyUp); window.removeEventListener('resize', onResize); renderer.dispose(); bootGame(sourceProject); };
+  const doRestart = () => { dead = true; audio.stopAll(); window.removeEventListener('keydown', onKeyDown); window.removeEventListener('keyup', onKeyUp); window.removeEventListener('resize', onResize); renderer.dispose(); bootGame(sourceProject); };
+  if (btnRestart) btnRestart.onclick = doRestart;
+  if (btnRetryEnd) btnRetryEnd.onclick = doRestart;
 
   renderHud();
   let lastT = performance.now(), clock = 0;
@@ -525,6 +584,10 @@ function bootGame(sourceProject) {
     const now = performance.now();
     const dt = Math.min(0.05, (now - lastT) / 1000);
     lastT = now; clock += dt;
+
+    if (gameStatus !== 'playing') { keysPressed.clear(); renderer.render(threeScene, mainCamObj || fallbackCam); return; }
+
+    for (const s of simStates.values()) { if (s.inv > 0) s.inv = Math.max(0, s.inv - dt * 1000); }
 
     if (activeDialogue) {
       if (!(activeDialogue.node.choices?.length) && (keysPressed.has('Space') || keysPressed.has('KeyE') || keysPressed.has('Enter'))) advanceDialogue();
@@ -537,12 +600,21 @@ function bootGame(sourceProject) {
           const sim = getSim(ent.id);
           const mx = (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0) - (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0);
           const mz = (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0) - (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0);
+          if (mx !== 0) sim.dir = mx < 0 ? 'left' : 'right';
           const jump = keysPressed.has('Space') || (ctrl.mode === 'platformer' && (keysPressed.has('KeyW') || keysPressed.has('ArrowUp')));
           const atk = keysPressed.has('KeyJ') || keysPressed.has('KeyK');
-          if (atk && sim.atk <= 0) { sim.atk = ctrl.attackDurationMs || 260; audio.playSfx('attack'); spawnBurst(ent.id, 12); }
+          if (atk && sim.atk <= 0) {
+            sim.atk = ctrl.attackDurationMs || 260; audio.playSfx('attack'); spawnBurst(ent.id, 12);
+            const dxDir = sim.dir === 'left' ? -1 : 1, rng = ctrl.attackRange || 1.45;
+            const [ax, ay, az] = ent.transform.position;
+            const hb = { minX: dxDir > 0 ? ax : ax - rng, maxX: dxDir > 0 ? ax + rng : ax, minY: ay - 0.1, maxY: ay + 1.3, minZ: az - 0.8, maxZ: az + 0.8 };
+            for (const t of Object.values(sceneData.entities)) if (t.visible && t.id !== ent.id && t.components.some((c) => c.type === 'Health') && overlaps(hb, charBox(t))) applyDmg(t, ctrl.attackDamage || 25, dxDir);
+          }
           sim.atk = Math.max(0, sim.atk - dt * 1000);
+          if (Math.abs(sim.kb[0]) > 0.05) { sim.vel[1] = Math.max(sim.vel[1], sim.kb[1]); sim.kb[1] = 0; sim.kb[0] *= Math.exp(-8 * dt); } else sim.kb[0] = 0;
 
-          const { solids } = collectColliders(ent.id);
+          const { solids: rawSolids } = collectColliders(ent.id);
+          const solids = rawSolids.filter((s) => !sceneData.entities[s.id]?.components.some((c) => c.type === 'EnemyAI' && c.enabled));
           const pos = [...ent.transform.position];
           const b0 = charBox(ent, pos);
           const ox0 = b0.minX - pos[0], ox1 = b0.maxX - pos[0], oy0 = b0.minY - pos[1], oy1 = b0.maxY - pos[1], oz0 = b0.minZ - pos[2], oz1 = b0.maxZ - pos[2];
@@ -559,7 +631,7 @@ function bootGame(sourceProject) {
             sim.jbuf = jump ? 120 : Math.max(0, sim.jbuf - dt * 1000);
             if (sim.jbuf > 0 && sim.coyote > 0) { sim.vel[1] = ctrl.jumpForce; sim.grounded = false; sim.coyote = 0; sim.jbuf = 0; audio.playSfx('jump'); spawnBurst(ent.id, 10); }
             sim.vel[1] += ctrl.gravity * dt;
-            const dx = mx * ctrl.moveSpeed * dt;
+            const dx = (mx * ctrl.moveSpeed + sim.kb[0]) * dt;
             const dz = ctrl.mode === 'thirdperson3d' ? mz * ctrl.moveSpeed * dt : 0;
             const dy = sim.vel[1] * dt;
             pos[0] += dx; for (const s of solids) if (overlaps(mk(pos), s)) pos[0] = dx > 0 ? s.minX - ox1 : s.maxX - ox0;
@@ -576,6 +648,26 @@ function bootGame(sourceProject) {
             const found = asset?.metadata?.tags?.find((t) => t.name.toLowerCase() === want.toLowerCase());
             sp.activeTag = found ? found.name : (asset?.metadata?.tags?.[0]?.name || '');
           }
+          continue;
+        }
+        const ai = ent.components.find((c) => c.type === 'EnemyAI' && c.enabled);
+        if (ai) {
+          const sim = getSim(ent.id); if (!sim.origin) sim.origin = [...ent.transform.position];
+          const pl = Object.values(sceneData.entities).find((e) => e.visible && e.components.some((c) => c.type === 'CharacterController'));
+          if (ent.transform.position[0] - sim.origin[0] >= ai.patrolDistance) sim.pdir = -1;
+          else if (ent.transform.position[0] - sim.origin[0] <= -ai.patrolDistance) sim.pdir = 1;
+          const vx = ai.behavior === 'stationary' ? 0 : sim.pdir * ai.moveSpeed;
+          sim.vel[1] += ai.gravity * dt;
+          const { solids } = collectColliders(ent.id);
+          const fSolids = pl ? solids.filter((s) => s.id !== pl.id) : solids;
+          const pos = [...ent.transform.position];
+          const b0 = charBox(ent, pos);
+          const ox0 = b0.minX - pos[0], ox1 = b0.maxX - pos[0], oy0 = b0.minY - pos[1], oy1 = b0.maxY - pos[1], oz0 = b0.minZ - pos[2], oz1 = b0.maxZ - pos[2];
+          const mk = (p) => ({ minX: p[0] + ox0, maxX: p[0] + ox1, minY: p[1] + oy0, maxY: p[1] + oy1, minZ: p[2] + oz0, maxZ: p[2] + oz1 });
+          pos[0] += vx * dt; for (const s of fSolids) if (overlaps(mk(pos), s)) { pos[0] = vx > 0 ? s.minX - ox1 : s.maxX - ox0; sim.pdir = -sim.pdir; }
+          pos[1] += sim.vel[1] * dt; for (const s of fSolids) if (overlaps(mk(pos), s)) { if (sim.vel[1] < 0) { pos[1] = s.maxY - oy0; sim.vel[1] = 0; } else { pos[1] = s.minY - oy1; sim.vel[1] = 0; } }
+          ent.transform.position = pos;
+          if (pl && ai.contactDamage > 0 && overlaps(charBox(ent), charBox(pl))) applyDmg(pl, ai.contactDamage, pl.transform.position[0] >= ent.transform.position[0] ? 1 : -1);
         }
       }
 
@@ -598,6 +690,15 @@ function bootGame(sourceProject) {
           if (dlg && !activeDialogue) {
             nextPrompt = dlg.promptText || 'Press [E] to Talk';
             if (keysPressed.has(dlg.interactKey || 'KeyE')) startDialogue(dlg.dialogueAssetId);
+          }
+          const portal = te?.components.find((c) => c.type === 'PortalTrigger' && c.enabled);
+          if (portal) {
+            const go = !portal.requireInteract || keysPressed.has(portal.interactKey || 'KeyE');
+            if (portal.requireInteract && !go) nextPrompt = portal.promptText || 'Press [E] to Travel';
+            else if (go) {
+              if (portal.isVictoryGoal) { gameStatus = 'victory'; audio.playSfx('checkpoint'); renderHud(); return; }
+              else if (portal.targetSceneId) { switchScene(portal.targetSceneId, portal.spawnPosition); return; }
+            }
           }
         }
         sim.triggers = inside;

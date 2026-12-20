@@ -90,7 +90,7 @@ describe('Voksa Pixel Importer & UV Math', () => {
     const restored = deserializeProject(json);
     expect(restored.version).toBe(1);
     expect(restored.name).toBe(starter.name);
-    expect(restored.scenes).toHaveLength(1);
+    expect(restored.scenes).toHaveLength(2);
     expect(restored.assets['asset_voksa_knight']).toBeDefined();
   });
 });

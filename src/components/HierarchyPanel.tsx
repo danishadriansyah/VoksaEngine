@@ -34,6 +34,9 @@ const PRESETS: Array<{ preset: EntityPreset; label: string; badge: string }> = [
   { preset: 'pointLight', label: 'Point Light', badge: 'Light' },
   { preset: 'particle', label: 'Particle VFX Emitter', badge: 'VFX' },
   { preset: 'dialogueNpc', label: 'Dialogue NPC Shrine', badge: 'NPC' },
+  { preset: 'enemy', label: 'Shadow Slime Enemy', badge: 'AI' },
+  { preset: 'portal', label: 'Scene Portal / Goal', badge: 'LvL' },
+  { preset: 'projectile', label: 'Projectile Bolt', badge: 'Atk' },
   { preset: 'trigger', label: 'Trigger Collider', badge: 'Phys' },
 ];
 
@@ -68,13 +71,17 @@ export function HierarchyPanel() {
   const firstSpriteAsset = Object.values(project.assets).find(
     (a) => a.kind === 'spritesheet'
   );
+  const slimeSpriteAsset =
+    project.assets['asset_shadow_slime'] ?? firstSpriteAsset;
 
   const handleCreate = (preset: EntityPreset, label: string) => {
     setMenuOpen(false);
     const useSpriteAsset =
-      preset === 'sprite2d' || preset === 'billboard25d'
-        ? firstSpriteAsset?.id
-        : undefined;
+      preset === 'enemy'
+        ? slimeSpriteAsset?.id
+        : preset === 'sprite2d' || preset === 'billboard25d'
+          ? firstSpriteAsset?.id
+          : undefined;
     executeCommands(
       [
         {

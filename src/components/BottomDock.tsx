@@ -151,6 +151,21 @@ export function BottomDock() {
         ],
         `Added 3D model "${asset.name}" to scene.`
       );
+    } else if (asset.kind === 'prefab') {
+      const clonedComps = JSON.parse(JSON.stringify(asset.template.components)).map(
+        (c: Record<string, unknown>) => ({ ...c, id: generateId('cmp') })
+      );
+      executeCommands(
+        [
+          {
+            type: 'CREATE_ENTITY',
+            name: asset.template.name,
+            transform: { ...asset.template.transform, position: [0, 0.5, 0] },
+            components: clonedComps,
+          },
+        ],
+        `Spawned prefab "${asset.name}" into scene.`
+      );
     }
   };
 
@@ -402,6 +417,13 @@ export function BottomDock() {
                         {asset.nodes.length} NODES
                       </span>
                     </div>
+                  ) : asset.kind === 'prefab' ? (
+                    <div className="flex flex-col items-center gap-0.5 text-[#c084fc]">
+                      <Box className="w-6 h-6" />
+                      <span className="font-mono text-[9px]">
+                        {asset.template.components.length} CMPS
+                      </span>
+                    </div>
                   ) : (
                     <div className="flex flex-col items-center gap-0.5 text-[#4ade80]">
                       <Volume2 className="w-6 h-6" />
@@ -418,7 +440,9 @@ export function BottomDock() {
                           ? '3D'
                           : asset.kind === 'dialogue'
                             ? 'DLG'
-                            : 'SFX'}
+                            : asset.kind === 'prefab'
+                              ? 'PFB'
+                              : 'SFX'}
                   </span>
 
                   <div className="absolute top-1 right-1 flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">

@@ -44,7 +44,13 @@ export interface VoksaSpritesheetMetadata {
   tags: VoksaSpritesheetTag[];
 }
 
-export type AssetKind = 'spritesheet' | 'texture' | 'model3d' | 'audio' | 'dialogue';
+export type AssetKind =
+  | 'spritesheet'
+  | 'texture'
+  | 'model3d'
+  | 'audio'
+  | 'dialogue'
+  | 'prefab';
 
 interface BaseAssetRecord {
   id: string;
@@ -103,12 +109,26 @@ export interface DialogueAsset extends BaseAssetRecord {
   nodes: DialogueNode[];
 }
 
+export interface PrefabTemplate {
+  name: string;
+  visible: boolean;
+  locked: boolean;
+  transform: Transform;
+  components: EntityComponent[];
+}
+
+export interface PrefabAsset extends BaseAssetRecord {
+  kind: 'prefab';
+  template: PrefabTemplate;
+}
+
 export type AssetRecord =
   | SpritesheetAsset
   | TextureAsset
   | Model3DAsset
   | AudioAsset
-  | DialogueAsset;
+  | DialogueAsset
+  | PrefabAsset;
 
 export type EntityPreset =
   | 'empty'
@@ -121,6 +141,9 @@ export type EntityPreset =
   | 'pointLight'
   | 'particle'
   | 'dialogueNpc'
+  | 'enemy'
+  | 'portal'
+  | 'projectile'
   | 'trigger';
 
 export interface EntityNode {

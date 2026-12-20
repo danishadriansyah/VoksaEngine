@@ -27,6 +27,11 @@ export interface ScriptRuntimeContext {
   sfx: (name: RetroSfxName) => void;
   burst: (entityId?: string, preset?: ParticlePreset) => void;
   startDialogue: (dialogueAssetId: string) => void;
+  spawnPrefab: (prefabId: string, position?: Vec3) => EntityNode | null;
+  damage: (entityId: string, amount: number) => void;
+  loadScene: (sceneId: string, spawnPos?: Vec3) => void;
+  victory: () => void;
+  gameOver: () => void;
 }
 
 export interface CompiledScriptHooks {

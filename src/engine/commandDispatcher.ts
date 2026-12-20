@@ -189,11 +189,66 @@ export function createDefaultComponent(
         jumpForce: 9.2,
         gravity: -22,
         attackDurationMs: 280,
+        attackDamage: 25,
+        attackRange: 1.35,
+        attackKnockback: 5.5,
+        projectilePrefabId: null,
         idleTag: 'idle',
         walkTag: 'walk',
         jumpTag: 'jump',
         attackTag: 'attack',
         autoFlipX: true,
+        ...overrides,
+      } as EntityComponent;
+    case 'Health':
+      return {
+        ...base,
+        type: 'Health',
+        current: 50,
+        max: 50,
+        invincibilityMs: 500,
+        syncWithHud: false,
+        destroyOnZero: true,
+        scoreOnDefeat: 50,
+        dropPrefabId: null,
+        ...overrides,
+      } as EntityComponent;
+    case 'EnemyAI':
+      return {
+        ...base,
+        type: 'EnemyAI',
+        behavior: 'patrol',
+        moveSpeed: 2.2,
+        patrolDistance: 2.2,
+        detectRange: 4.5,
+        contactDamage: 15,
+        knockbackForce: 5.5,
+        gravity: -22,
+        autoFlipX: true,
+        ...overrides,
+      } as EntityComponent;
+    case 'Projectile':
+      return {
+        ...base,
+        type: 'Projectile',
+        speed: 11,
+        direction: [1, 0, 0],
+        damage: 20,
+        lifetime: 1.8,
+        owner: 'player',
+        destroyOnHit: true,
+        ...overrides,
+      } as EntityComponent;
+    case 'PortalTrigger':
+      return {
+        ...base,
+        type: 'PortalTrigger',
+        targetSceneId: '',
+        spawnPosition: [0, 0.5, 0],
+        requireInteract: false,
+        interactKey: 'KeyE',
+        promptText: 'Press [E] to Enter Portal',
+        isVictoryGoal: false,
         ...overrides,
       } as EntityComponent;
     case 'EventGraph':
@@ -373,6 +428,101 @@ export function createComponentsForPreset(
           interactKey: 'KeyE',
           autoTriggerOnEnter: false,
           promptText: 'Press [E] to Talk',
+        }),
+      ];
+    case 'enemy':
+      return [
+        createDefaultComponent('SpriteRenderer', {
+          assetId: assetId ?? null,
+          billboard: 'y-axis',
+          lit: true,
+          castShadow: true,
+          receiveShadow: true,
+          pivotY: 'bottom',
+        }),
+        createDefaultComponent('Collider', {
+          shape: 'box',
+          size: [0.7, 0.7, 0.7],
+          offset: [0, 0.35, 0],
+          isTrigger: false,
+        }),
+        createDefaultComponent('Health', {
+          current: 50,
+          max: 50,
+          invincibilityMs: 320,
+          syncWithHud: false,
+          destroyOnZero: true,
+          scoreOnDefeat: 75,
+        }),
+        createDefaultComponent('EnemyAI', {
+          behavior: 'chase',
+          moveSpeed: 2.2,
+          patrolDistance: 2.0,
+          detectRange: 4.5,
+          contactDamage: 15,
+        }),
+        createDefaultComponent('ParticleEmitter', {
+          preset: 'explosion',
+          playing: false,
+          loop: false,
+          emitRate: 0,
+          burstCount: 22,
+          startColor: '#c084fc',
+          endColor: '#f87171',
+        }),
+      ];
+    case 'portal':
+      return [
+        createDefaultComponent('MeshRenderer', {
+          source: 'primitive',
+          primitive: 'cylinder',
+          color: '#38bdf8',
+          roughness: 0.3,
+          metalness: 0.5,
+          wireframe: false,
+        }),
+        createDefaultComponent('Collider', {
+          shape: 'box',
+          size: [1.5, 2.0, 1.5],
+          offset: [0, 0.8, 0],
+          isTrigger: true,
+        }),
+        createDefaultComponent('PortalTrigger', {
+          targetSceneId: '',
+          spawnPosition: [0, 0.5, 0],
+          requireInteract: false,
+          promptText: 'Press [E] to Travel',
+          isVictoryGoal: false,
+        }),
+        createDefaultComponent('ParticleEmitter', {
+          preset: 'arcane',
+          playing: true,
+          loop: true,
+          emitRate: 16,
+        }),
+      ];
+    case 'projectile':
+      return [
+        createDefaultComponent('MeshRenderer', {
+          source: 'primitive',
+          primitive: 'sphere',
+          color: '#ffb692',
+          roughness: 0.25,
+          metalness: 0.4,
+        }),
+        createDefaultComponent('Collider', {
+          shape: 'box',
+          size: [0.35, 0.35, 0.35],
+          offset: [0, 0, 0],
+          isTrigger: true,
+        }),
+        createDefaultComponent('Projectile', {
+          speed: 11,
+          direction: [1, 0, 0],
+          damage: 25,
+          lifetime: 1.5,
+          owner: 'player',
+          destroyOnHit: true,
         }),
       ];
     case 'trigger':

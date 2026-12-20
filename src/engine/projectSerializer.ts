@@ -2,7 +2,7 @@ import type { VoksaProject } from '../types/project';
 
 const DB_NAME = 'voksa_engine_storage';
 const STORE_NAME = 'projects';
-const AUTOSAVE_KEY = 'autosave_v3';
+const AUTOSAVE_KEY = 'autosave_v5';
 
 export function serializeProject(project: VoksaProject): string {
   return JSON.stringify(project, null, 2);

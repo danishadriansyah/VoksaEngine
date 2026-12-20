@@ -257,6 +257,11 @@ export class SceneViewportRuntime {
       onPlayRetroSfx: (kind) => this.audioMixer.playRetroSfx(kind),
       onSpawnParticleBurst: (entityId, count, preset) =>
         this.triggerParticleBurst(entityId, count, preset),
+      onSceneGraphChanged: () => {
+        if (this.currentProject) {
+          this.syncProject(this.currentProject);
+        }
+      },
       onUiChange: (snapshot) => this.callbacks.onRuntimeUiChange?.(snapshot),
     });
 
@@ -306,7 +311,9 @@ export class SceneViewportRuntime {
       e.code === 'ArrowUp' ||
       e.code === 'ArrowDown' ||
       e.code === 'ArrowLeft' ||
-      e.code === 'ArrowRight'
+      e.code === 'ArrowRight' ||
+      e.code === 'F5' ||
+      e.code === 'F9'
     ) {
       e.preventDefault();
     }
@@ -695,6 +702,16 @@ export class SceneViewportRuntime {
   closeDialogue(): void {
     if (!this.currentProject) return;
     this.gameplayRuntime.closeDialogue(this.currentProject);
+  }
+
+  saveGameSlot(): void {
+    if (!this.currentProject) return;
+    this.gameplayRuntime.saveGameSlot(this.currentProject);
+  }
+
+  loadGameSlot(): void {
+    if (!this.currentProject) return;
+    this.gameplayRuntime.loadGameSlot(this.currentProject);
   }
 
   setPlayState(state: PlayState): void {

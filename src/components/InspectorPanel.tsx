@@ -2,16 +2,20 @@ import {
   Box,
   Camera,
   Code2,
+  DoorOpen,
   Eye,
   Flame,
   Gamepad2,
   Grid3X3,
+  Heart,
   Image as ImageIcon,
   MessageSquare,
+  PackagePlus,
   Paintbrush,
   Plus,
   RotateCcw,
   Search,
+  Skull,
   Sliders,
   Sparkles,
   Sun,
@@ -19,6 +23,7 @@ import {
   Trash2,
   Volume2,
   Workflow,
+  Zap,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -56,6 +61,10 @@ const ADDABLE_COMPONENTS: Array<{
   { type: 'Camera', label: 'Camera (Follow & Bounds)', phase: 'P2' },
   { type: 'Tilemap', label: 'Tilemap / 3D GridMap', phase: 'P2' },
   { type: 'CharacterController', label: 'Character Controller (WASD/Jump/Atk)', phase: 'P2' },
+  { type: 'Health', label: 'Health & Combat Damage / HP', phase: 'P5' },
+  { type: 'EnemyAI', label: 'Enemy AI (Patrol / Chase)', phase: 'P5' },
+  { type: 'Projectile', label: 'Projectile (Damage Bolt)', phase: 'P5' },
+  { type: 'PortalTrigger', label: 'Portal / Scene Transition / Goal', phase: 'P5' },
   { type: 'Collider', label: 'Collider (Solid / Trigger)', phase: 'P2' },
   { type: 'RigidBody', label: 'RigidBody Physics', phase: 'P2' },
   { type: 'ParticleEmitter', label: 'Particle VFX Emitter (Embers/Dust/Boom)', phase: 'P3' },
@@ -231,6 +240,14 @@ function componentIcon(type: ComponentType) {
       return <Target className="w-3.5 h-3.5 text-[#4ade80]" />;
     case 'CharacterController':
       return <Gamepad2 className="w-3.5 h-3.5 text-[#e07a42]" />;
+    case 'Health':
+      return <Heart className="w-3.5 h-3.5 text-[#f87171]" />;
+    case 'EnemyAI':
+      return <Skull className="w-3.5 h-3.5 text-[#c084fc]" />;
+    case 'Projectile':
+      return <Zap className="w-3.5 h-3.5 text-[#fbbf24]" />;
+    case 'PortalTrigger':
+      return <DoorOpen className="w-3.5 h-3.5 text-[#5cd6ed]" />;
     case 'EventGraph':
       return <Workflow className="w-3.5 h-3.5 text-[#5cd6ed]" />;
     case 'ParticleEmitter':
@@ -1606,6 +1623,292 @@ export function InspectorPanel() {
               />
               <span>Auto-Flip Sprite on Left/Right</span>
             </label>
+
+            <div className="border-t border-[#2f3035] pt-2 space-y-1.5">
+              <div className="grid grid-cols-2 gap-1.5">
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-[#76767d]">Slash Dmg</span>
+                  <input
+                    type="number"
+                    value={comp.attackDamage ?? 25}
+                    onChange={(e) =>
+                      patchComponent(comp.id, {
+                        attackDamage: Math.max(1, parseFloat(e.target.value) || 25),
+                      })
+                    }
+                    className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-[#76767d]">Slash Range</span>
+                  <input
+                    type="number"
+                    step={0.1}
+                    value={comp.attackRange ?? 1.4}
+                    onChange={(e) =>
+                      patchComponent(comp.id, {
+                        attackRange: Math.max(0.4, parseFloat(e.target.value) || 1.4),
+                      })
+                    }
+                    className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                  />
+                </label>
+              </div>
+              <label className="block space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">[K] Projectile Prefab</span>
+                <select
+                  value={comp.projectilePrefabId ?? ''}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      projectilePrefabId: e.target.value || null,
+                    })
+                  }
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+                >
+                  <option value="">(Melee Only)</option>
+                  {assetList
+                    .filter((a) => a.kind === 'prefab')
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            </div>
+          </div>
+        );
+
+      case 'Health':
+        return (
+          <div className="space-y-2 text-xs">
+            <div className="grid grid-cols-3 gap-1.5">
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">HP</span>
+                <input
+                  type="number"
+                  value={comp.current}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      current: Math.max(0, parseFloat(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Max HP</span>
+                <input
+                  type="number"
+                  value={comp.max}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      max: Math.max(1, parseFloat(e.target.value) || 50),
+                    })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Score</span>
+                <input
+                  type="number"
+                  value={comp.scoreOnDefeat}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      scoreOnDefeat: Math.max(0, parseFloat(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+            </div>
+            <div className="flex items-center gap-3 text-[11px] text-[#b4b3bc]">
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={comp.syncWithHud}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { syncWithHud: e.target.checked })
+                  }
+                  className="accent-[#e07a42]"
+                />
+                <span>Sync HUD</span>
+              </label>
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={comp.destroyOnZero}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { destroyOnZero: e.target.checked })
+                  }
+                  className="accent-[#e07a42]"
+                />
+                <span>Destroy on 0</span>
+              </label>
+            </div>
+          </div>
+        );
+
+      case 'EnemyAI':
+        return (
+          <div className="space-y-2 text-xs">
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#b4b3bc]">AI Behavior</span>
+              <select
+                value={comp.behavior}
+                onChange={(e) =>
+                  patchComponent(comp.id, { behavior: e.target.value })
+                }
+                className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+              >
+                <option value="patrol">Patrol Back & Forth</option>
+                <option value="chase">Patrol + Chase Player</option>
+                <option value="stationary">Stationary Guard</option>
+              </select>
+            </label>
+            <div className="grid grid-cols-3 gap-1.5">
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Speed</span>
+                <input
+                  type="number"
+                  step={0.2}
+                  value={comp.moveSpeed}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      moveSpeed: Math.max(0, parseFloat(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Patrol</span>
+                <input
+                  type="number"
+                  step={0.5}
+                  value={comp.patrolDistance}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      patrolDistance: Math.max(0.5, parseFloat(e.target.value) || 2),
+                    })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Dmg</span>
+                <input
+                  type="number"
+                  value={comp.contactDamage}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      contactDamage: Math.max(0, parseFloat(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+            </div>
+          </div>
+        );
+
+      case 'Projectile':
+        return (
+          <div className="grid grid-cols-3 gap-1.5 text-xs">
+            <label className="space-y-0.5">
+              <span className="text-[10px] text-[#76767d]">Speed</span>
+              <input
+                type="number"
+                value={comp.speed}
+                onChange={(e) =>
+                  patchComponent(comp.id, { speed: parseFloat(e.target.value) || 10 })
+                }
+                className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+              />
+            </label>
+            <label className="space-y-0.5">
+              <span className="text-[10px] text-[#76767d]">Damage</span>
+              <input
+                type="number"
+                value={comp.damage}
+                onChange={(e) =>
+                  patchComponent(comp.id, { damage: parseFloat(e.target.value) || 20 })
+                }
+                className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+              />
+            </label>
+            <label className="space-y-0.5">
+              <span className="text-[10px] text-[#76767d]">Owner</span>
+              <select
+                value={comp.owner}
+                onChange={(e) => patchComponent(comp.id, { owner: e.target.value })}
+                className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1 text-[10px]"
+              >
+                <option value="player">Player</option>
+                <option value="enemy">Enemy</option>
+              </select>
+            </label>
+          </div>
+        );
+
+      case 'PortalTrigger':
+        return (
+          <div className="space-y-2 text-xs">
+            <label className="flex items-center gap-1.5 text-[11px] text-[#ffb692] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={comp.isVictoryGoal}
+                onChange={(e) =>
+                  patchComponent(comp.id, { isVictoryGoal: e.target.checked })
+                }
+                className="accent-[#e07a42]"
+              />
+              <span>Victory Goal (Triggers Win Screen)</span>
+            </label>
+
+            {!comp.isVictoryGoal && (
+              <>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[#b4b3bc]">Target Scene</span>
+                  <select
+                    value={comp.targetSceneId}
+                    onChange={(e) =>
+                      patchComponent(comp.id, { targetSceneId: e.target.value })
+                    }
+                    className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+                  >
+                    <option value="">(Select Destination Scene)</option>
+                    {project.scenes.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <Vec3Row
+                  label="Spawn"
+                  value={comp.spawnPosition}
+                  step={0.5}
+                  onChange={(spawnPosition) =>
+                    patchComponent(comp.id, { spawnPosition })
+                  }
+                />
+              </>
+            )}
+
+            <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={comp.requireInteract}
+                onChange={(e) =>
+                  patchComponent(comp.id, { requireInteract: e.target.checked })
+                }
+                className="accent-[#e07a42]"
+              />
+              <span>Require Key Press ({comp.interactKey})</span>
+            </label>
           </div>
         );
 
@@ -1714,6 +2017,11 @@ export function InspectorPanel() {
                     <option value="TOGGLE_VISIBILITY">Toggle Visible</option>
                     <option value="SET_LIGHT_INTENSITY">Set Light Power</option>
                     <option value="SPAWN_PARTICLE_BURST">Particle VFX Burst</option>
+                    <option value="SPAWN_PREFAB">Spawn Prefab (id@x,y,z)</option>
+                    <option value="DAMAGE_ENTITY">Damage Entity (N)</option>
+                    <option value="LOAD_SCENE">Load Scene (sceneId)</option>
+                    <option value="TRIGGER_VICTORY">Trigger Victory Screen</option>
+                    <option value="TRIGGER_GAME_OVER">Trigger Game Over</option>
                     <option value="ADD_SCORE">Add Score (+N)</option>
                     <option value="MODIFY_HP">Modify HP (+/-N)</option>
                     <option value="START_DIALOGUE">Start Dialogue (ID)</option>
@@ -2186,6 +2494,38 @@ export function InspectorPanel() {
               }
               className="flex-1 bg-[#0d0e13] border border-[#2f3035] focus:border-[#5cd6ed] rounded px-2 py-1 text-xs font-medium text-[#e3e2e8] outline-none"
             />
+            <button
+              type="button"
+              onClick={() => {
+                const prefabId = generateId('prefab');
+                executeCommands(
+                  [
+                    {
+                      type: 'IMPORT_ASSET',
+                      asset: {
+                        id: prefabId,
+                        name: `${entity.name} (Prefab)`,
+                        kind: 'prefab',
+                        importedAt: Date.now(),
+                        template: {
+                          name: entity.name,
+                          visible: entity.visible,
+                          locked: false,
+                          transform: JSON.parse(JSON.stringify(entity.transform)),
+                          components: JSON.parse(JSON.stringify(entity.components)),
+                        },
+                      },
+                    },
+                  ],
+                  `Saved "${entity.name}" as reusable Prefab.`
+                );
+                showToast(`Saved Prefab: ${entity.name}`);
+              }}
+              title="Save Entity as Reusable Prefab Asset"
+              className="p-1.5 rounded bg-[#292a2f] hover:bg-[#34343a] border border-[#3f4149] text-[#c084fc] cursor-pointer"
+            >
+              <PackagePlus className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 

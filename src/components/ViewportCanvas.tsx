@@ -11,7 +11,11 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { createDefaultHud, getActiveScene } from '../engine/commandDispatcher';
+import {
+  createDefaultHud,
+  generateId,
+  getActiveScene,
+} from '../engine/commandDispatcher';
 import { importAssetFiles } from '../engine/voksaPixelImporter';
 import { SceneViewportRuntime } from '../runtime/SceneViewportRuntime';
 import { useConsoleStore } from '../store/useConsoleStore';
@@ -206,6 +210,24 @@ export function ViewportCanvas() {
         ],
         `Placed 3D model "${asset.name}" at (${worldPos.join(', ')}).`
       );
+    } else if (asset.kind === 'prefab') {
+      const clonedComps = JSON.parse(JSON.stringify(asset.template.components)).map(
+        (c: Record<string, unknown>) => ({ ...c, id: generateId('cmp') })
+      );
+      executeCommands(
+        [
+          {
+            type: 'CREATE_ENTITY',
+            name: asset.template.name,
+            transform: {
+              ...asset.template.transform,
+              position: worldPos,
+            },
+            components: clonedComps,
+          },
+        ],
+        `Spawned prefab "${asset.name}" at (${worldPos.join(', ')}).`
+      );
     }
   };
 
@@ -273,7 +295,7 @@ export function ViewportCanvas() {
       {/* Pure Three.js Mount Target */}
       <div ref={containerRef} className="w-full h-full" />
 
-      {/* Phase 3 In-Game HUD & Dialogue Overlay */}
+      {/* Phase 3 & 5 In-Game HUD, Dialogue & Game Over/Victory Overlay */}
       <HudCanvasOverlay
         playActive={playState !== 'stopped'}
         previewInEditor={hudPreviewInEditor}
@@ -284,6 +306,12 @@ export function ViewportCanvas() {
           runtimeRef.current?.advanceDialogue(choiceId)
         }
         onCloseDialogue={() => runtimeRef.current?.closeDialogue()}
+        onRestartPlay={() => {
+          useEngineStore.getState().stop();
+          setTimeout(() => useEngineStore.getState().play(), 0);
+        }}
+        onSaveSlot={() => runtimeRef.current?.saveGameSlot()}
+        onLoadSlot={() => runtimeRef.current?.loadGameSlot()}
       />
 
       {/* Top-Left Floating Gizmo & Grid Toolbar */}
@@ -445,7 +473,7 @@ export function ViewportCanvas() {
         </div>
       ) : (
         <div className="absolute bottom-2 left-2.5 px-2.5 py-1 rounded bg-[#121318]/90 border border-[#e07a42]/60 font-mono text-[10px] text-[#ffb692] pointer-events-none">
-          WASD / Arrows Move · Space / W Jump · J Attack · E Talk to NPC · Stop restores Editor Scene
+          WASD Move · Space Jump · J Slash · K Fire Bolt · E Talk · F5/F9 Save/Load
         </div>
       )}
 
