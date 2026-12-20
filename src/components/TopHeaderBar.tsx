@@ -2,6 +2,7 @@ import {
   Box,
   Download,
   FolderOpen,
+  HelpCircle,
   Pause,
   Play,
   Plus,
@@ -50,11 +51,13 @@ export function TopHeaderBar({ onOpenExport }: TopHeaderBarProps) {
   const toggleAiDrawer = useEngineStore((s) => s.toggleAiDrawer);
   const loadProject = useEngineStore((s) => s.loadProject);
   const resetStarterProject = useEngineStore((s) => s.resetStarterProject);
+  const showToast = useEngineStore((s) => s.showToast);
 
   const log = useConsoleStore((s) => s.log);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(project.name);
+  const [helpOpen, setHelpOpen] = useState(false);
 
   const activeScene = getActiveScene(project);
   const isPlaying = playState === 'playing';
@@ -92,6 +95,7 @@ export function TopHeaderBar({ onOpenExport }: TopHeaderBarProps) {
     const baseProj = useEngineStore.getState().project;
     const filename = downloadProjectFile(baseProj);
     log('info', 'Storage', `Saved project file "${filename}".`);
+    showToast(`Saved ${filename}`);
   };
 
   const handleLoadJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -313,6 +317,42 @@ export function TopHeaderBar({ onOpenExport }: TopHeaderBarProps) {
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setHelpOpen((v) => !v)}
+              title="Keyboard Shortcuts"
+              className="p-1.5 rounded bg-[#292a2f] hover:bg-[#34343a] border border-[#2f3035] text-[#b4b3bc] hover:text-[#e3e2e8] cursor-pointer"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+            </button>
+            {helpOpen && (
+              <div className="absolute right-0 top-9 z-50 w-64 bg-[#1a1b20] border border-[#3f4149] rounded-md shadow-2xl p-2.5 text-[11px] space-y-1.5">
+                <div className="font-headline text-[10px] font-bold uppercase tracking-wider text-[#ffb692] border-b border-[#2f3035] pb-1">
+                  Studio Shortcuts
+                </div>
+                {(
+                  [
+                    ['Q / W / E / R', 'Orbit / Move / Rotate / Scale'],
+                    ['B / Esc', 'Toggle / Exit Tile Brush'],
+                    ['F', 'Focus Selected Entity'],
+                    ['Ctrl + D', 'Duplicate Selected Entity'],
+                    ['Ctrl + Z / Y', 'Undo / Redo'],
+                    ['Delete', 'Delete Selected Entity'],
+                    ['WASD / Space / J / E', 'Play Mode Controls'],
+                  ] as const
+                ).map(([k, desc]) => (
+                  <div key={k} className="flex items-center justify-between gap-2">
+                    <kbd className="px-1.5 py-0.5 rounded bg-[#0d0e13] border border-[#2f3035] font-mono text-[10px] text-[#5cd6ed]">
+                      {k}
+                    </kbd>
+                    <span className="text-[#b4b3bc] text-right">{desc}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         <button

@@ -442,13 +442,39 @@ function bootGame(sourceProject) {
         else if (r.action === 'MODIFY_HP') { hud.hpCurrent = Math.max(0, Math.min(hud.hpMax, hud.hpCurrent + (Number(r.actionValue) || -10))); renderHud(); }
         else if (r.action === 'SPAWN_PARTICLE_BURST') spawnBurst(tgt.id, 30);
         else if (r.action === 'PLAY_SFX') audio.playSfx(r.actionValue || 'checkpoint');
+        else if (r.action === 'PLAY_AUDIO') {
+          const ac = tgt.components.find((c) => c.type === 'AudioSource');
+          if (ac?.assetId && project.assets[ac.assetId]?.dataUrl) audio.playClip(project.assets[ac.assetId].dataUrl, { volume: ac.volume, loop: ac.loop, channel: ac.channel });
+        }
         else if (r.action === 'SET_LIGHT_INTENSITY') { const l = tgt.components.find((c) => c.type === 'Light'); if (l) l.intensity = Number(r.actionValue) || l.intensity; }
+        else if (r.action === 'SET_ANIMATION_TAG') { const sp = tgt.components.find((c) => c.type === 'SpriteRenderer'); if (sp) { sp.activeTag = r.actionValue || ''; sp.playing = true; } }
+        else if (r.action === 'TELEPORT_ENTITY') { const pts = (r.actionValue || '').split(',').map(Number); if (pts.length >= 2 && pts.every(Number.isFinite)) tgt.transform.position = [pts[0], pts[1], pts[2] || 0]; }
+        else if (r.action === 'MOVE_ENTITY') { const pts = (r.actionValue || '').split(',').map(Number); if (pts.length >= 2 && pts.every(Number.isFinite)) { tgt.transform.position[0] += pts[0]; tgt.transform.position[1] += pts[1]; tgt.transform.position[2] += pts[2] || 0; } }
         else if (r.action === 'START_DIALOGUE') startDialogue(r.actionValue);
         else if (r.action === 'TOGGLE_VISIBILITY') tgt.visible = !tgt.visible;
         else if (r.action === 'DESTROY_ENTITY') tgt.visible = false;
       }
     }
   };
+
+  const makeCtx = (ent) => ({
+    entity: ent,
+    scene: sceneData,
+    input: { isDown: (code) => keysDown.has(code), wasPressed: (code) => keysPressed.has(code) },
+    log: console.log,
+    setTag: (tag) => { const sp = ent.components.find((c) => c.type === 'SpriteRenderer'); if (sp) { sp.activeTag = tag; sp.playing = true; } },
+    move: (dx, dy, dz = 0) => { ent.transform.position[0] += dx; ent.transform.position[1] += dy; ent.transform.position[2] += dz; },
+    teleport: (pos) => { ent.transform.position = [...pos]; },
+    findEntity: (q) => sceneData.entities[q] || Object.values(sceneData.entities).find((e) => e.name.toLowerCase() === String(q).toLowerCase()),
+    hud: {
+      addScore: (d) => { hud.scoreValue += d; renderHud(); },
+      modifyHp: (d) => { hud.hpCurrent = Math.max(0, Math.min(hud.hpMax, hud.hpCurrent + d)); renderHud(); },
+      setBanner: (t) => { hud.bannerText = t; renderHud(); },
+    },
+    sfx: (k) => audio.playSfx(k),
+    burst: (id) => spawnBurst(id || ent.id),
+    startDialogue,
+  });
 
   // Compile & start user scripts + playOnStart audio
   const scripts = [];
@@ -463,7 +489,7 @@ function bootGame(sourceProject) {
           const fn = new Function('"use strict";' + stripTs(c.code) + ';return {onStart:typeof onStart==="function"?onStart:null,onUpdate:typeof onUpdate==="function"?onUpdate:null};');
           const hooks = fn();
           scripts.push({ ent, hooks });
-          if (hooks.onStart) hooks.onStart({ entity: ent, scene: sceneData, log: console.log, hud: { addScore: (d) => { hud.scoreValue += d; renderHud(); }, modifyHp: (d) => { hud.hpCurrent = Math.max(0, Math.min(hud.hpMax, hud.hpCurrent + d)); renderHud(); }, setBanner: (t) => { hud.bannerText = t; renderHud(); } }, sfx: (k) => audio.playSfx(k), burst: (id) => spawnBurst(id || ent.id), startDialogue });
+          if (hooks.onStart) hooks.onStart(makeCtx(ent));
         } catch (err) { console.error(err); }
       }
     }
@@ -578,10 +604,23 @@ function bootGame(sourceProject) {
       }
       if (nextPrompt !== interactPrompt) { interactPrompt = nextPrompt; renderHud(); }
 
-      // Scripts
+      // EventGraph onUpdate / onKeyPress + Scripts
+      for (const ent of Object.values(sceneData.entities)) {
+        if (!ent.visible) continue;
+        fireRules(ent, 'onUpdate');
+        for (const k of keysPressed) {
+          for (const g of ent.components.filter((c) => c.type === 'EventGraph' && c.enabled)) {
+            for (const r of g.rules || []) {
+              if (r.enabled && r.trigger === 'onKeyPress' && (!r.triggerParam || r.triggerParam.toLowerCase() === k.toLowerCase())) {
+                fireRules(ent, 'onKeyPress', k);
+              }
+            }
+          }
+        }
+      }
       for (const s of scripts) {
         if (s.hooks.onUpdate) {
-          try { s.hooks.onUpdate({ entity: s.ent, scene: sceneData, move: (dx, dy, dz = 0) => { s.ent.transform.position[0] += dx; s.ent.transform.position[1] += dy; s.ent.transform.position[2] += dz; }, log: console.log }, dt); } catch {}
+          try { s.hooks.onUpdate(makeCtx(s.ent), dt); } catch {}
         }
       }
 
@@ -636,6 +675,8 @@ function bootGame(sourceProject) {
           const cp = new THREE.Vector3(), wp = new THREE.Vector3();
           renderCam.getWorldPosition(cp); sp.mesh.getWorldPosition(wp);
           sp.mesh.rotation.set(0, Math.atan2(cp.x - wp.x, cp.z - wp.z), 0);
+        } else if (sp.comp.billboard === 'full') {
+          sp.mesh.quaternion.copy(renderCam.quaternion);
         }
       }
       for (const p of rec.particles) {

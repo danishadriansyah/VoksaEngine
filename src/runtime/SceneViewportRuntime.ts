@@ -414,12 +414,14 @@ export class SceneViewportRuntime {
       tileId,
     });
 
-    // Live instant visual preview during drag stroke
-    const prevVal = target.comp.tiles[key];
-    if (tileId === null) {
-      if (prevVal !== undefined) delete target.comp.tiles[key];
-    } else {
-      target.comp.tiles[key] = tileId;
+    // Non-mutating live preview during drag stroke so Undo snapshot stays pristine
+    const previewTiles: Record<string, number> = { ...target.comp.tiles };
+    for (const [cellKey, cell] of this.strokePaintedCells.entries()) {
+      if (cell.tileId === null) {
+        delete previewTiles[cellKey];
+      } else {
+        previewTiles[cellKey] = cell.tileId;
+      }
     }
     const rec = this.entityRecords.get(target.entity.id);
     const tm = rec?.tilemaps.get(target.comp.id);
@@ -427,7 +429,7 @@ export class SceneViewportRuntime {
       const asset = target.comp.assetId
         ? this.currentProject.assets[target.comp.assetId]
         : undefined;
-      tm.update(target.comp, asset, this.textureCache);
+      tm.update({ ...target.comp, tiles: previewTiles }, asset, this.textureCache);
     }
   }
 
@@ -605,7 +607,29 @@ export class SceneViewportRuntime {
     }
 
     this.transformControls.camera = this.activeEditorCamera;
+    this.syncGizmoAxisConstraints();
     this.orbitControls.update();
+  }
+
+  resetCameraView(): void {
+    this.applyCameraMode(this.cameraMode, true);
+  }
+
+  private syncGizmoAxisConstraints(): void {
+    const is2D = this.cameraMode === '2D';
+    if (is2D && this.gizmoMode === 'translate') {
+      this.transformControls.showX = true;
+      this.transformControls.showY = true;
+      this.transformControls.showZ = false;
+    } else if (is2D && this.gizmoMode === 'rotate') {
+      this.transformControls.showX = false;
+      this.transformControls.showY = false;
+      this.transformControls.showZ = true;
+    } else {
+      this.transformControls.showX = true;
+      this.transformControls.showY = true;
+      this.transformControls.showZ = true;
+    }
   }
 
   focusSelected(): void {
@@ -1226,6 +1250,7 @@ export class SceneViewportRuntime {
       this.transformHelper.visible = false;
     } else {
       this.transformControls.setMode(this.gizmoMode);
+      this.syncGizmoAxisConstraints();
       this.transformControls.attach(rec.group);
       this.transformHelper.visible = true;
     }

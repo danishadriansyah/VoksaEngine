@@ -232,4 +232,28 @@ describe('useEngineStore Undo/Redo & Isolated Play Mode', () => {
     ).toEqual([3, 0, 0]);
     expect(useEngineStore.getState().past.length).toBe(pastLenBeforePlay);
   });
+
+  it('duplicates an entity with fresh component IDs and supports single-step Undo', () => {
+    const store = useEngineStore.getState();
+    store.resetStarterProject();
+    const beforeCount = Object.keys(
+      getActiveScene(useEngineStore.getState().project).entities
+    ).length;
+
+    useEngineStore.getState().duplicateEntity('ent_hero_sprite');
+    const afterScene = getActiveScene(useEngineStore.getState().project);
+    expect(Object.keys(afterScene.entities).length).toBe(beforeCount + 1);
+
+    const copyId = useEngineStore.getState().selectedEntityId!;
+    expect(copyId).not.toBe('ent_hero_sprite');
+    expect(afterScene.entities[copyId].name).toBe('Voksa Knight Copy');
+    expect(afterScene.entities[copyId].components[0].id).not.toBe(
+      afterScene.entities['ent_hero_sprite'].components[0].id
+    );
+
+    useEngineStore.getState().undo();
+    expect(
+      Object.keys(getActiveScene(useEngineStore.getState().project).entities).length
+    ).toBe(beforeCount);
+  });
 });

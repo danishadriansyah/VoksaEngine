@@ -248,7 +248,10 @@ export function InspectorPanel() {
   const project = useEngineStore((s) => s.runtimeProject ?? s.project);
   const setBottomTab = useEngineStore((s) => s.setBottomTab);
   const setTileBrush = useEngineStore((s) => s.setTileBrush);
+  const selectEntity = useEngineStore((s) => s.selectEntity);
   const selectAsset = useEngineStore((s) => s.selectAsset);
+  const triggerBurstPreview = useEngineStore((s) => s.triggerBurstPreview);
+  const showToast = useEngineStore((s) => s.showToast);
   const selectedEntityId = useEngineStore((s) => s.selectedEntityId);
   const selectedAssetId = useEngineStore((s) => s.selectedAssetId);
   const hudPreviewInEditor = useEngineStore((s) => s.hudPreviewInEditor);
@@ -1893,29 +1896,38 @@ export function InspectorPanel() {
               </label>
             </div>
 
-            <div className="flex items-center gap-3 text-[11px] text-[#b4b3bc]">
-              <label className="flex items-center gap-1 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={comp.playing}
-                  onChange={(e) =>
-                    patchComponent(comp.id, { playing: e.target.checked })
-                  }
-                  className="accent-[#e07a42]"
-                />
-                <span>Playing</span>
-              </label>
-              <label className="flex items-center gap-1 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={comp.loop}
-                  onChange={(e) =>
-                    patchComponent(comp.id, { loop: e.target.checked })
-                  }
-                  className="accent-[#e07a42]"
-                />
-                <span>Continuous Loop</span>
-              </label>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-3 text-[11px] text-[#b4b3bc]">
+                <label className="flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={comp.playing}
+                    onChange={(e) =>
+                      patchComponent(comp.id, { playing: e.target.checked })
+                    }
+                    className="accent-[#e07a42]"
+                  />
+                  <span>Playing</span>
+                </label>
+                <label className="flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={comp.loop}
+                    onChange={(e) =>
+                      patchComponent(comp.id, { loop: e.target.checked })
+                    }
+                    className="accent-[#e07a42]"
+                  />
+                  <span>Loop</span>
+                </label>
+              </div>
+              <button
+                type="button"
+                onClick={() => triggerBurstPreview(entity.id)}
+                className="px-2 py-0.5 rounded bg-[#3d2d25] hover:bg-[#e07a42] text-[#ffb692] hover:text-[#1a0a00] border border-[#e07a42]/60 font-mono text-[10px] font-semibold cursor-pointer"
+              >
+                Test Burst
+              </button>
             </div>
           </div>
         );
@@ -2098,13 +2110,51 @@ export function InspectorPanel() {
             Inspector
           </span>
         </div>
-        <span className="font-mono text-[10px] text-[#76767d] truncate max-w-[130px]">
-          {entity.id}
-        </span>
+        <button
+          type="button"
+          onClick={() => selectEntity(null)}
+          title="Switch to Scene, Fog & HUD Inspector"
+          className="px-1.5 py-0.5 rounded bg-[#292a2f] hover:bg-[#34343a] border border-[#3f4149] font-mono text-[10px] text-[#5cd6ed] cursor-pointer"
+        >
+          Scene & HUD
+        </button>
       </div>
 
       {/* Scrollable Component Stack */}
       <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
+        {/* 1-Click Helper for Static Sprites */}
+        {entity.components.some((c) => c.type === 'SpriteRenderer') &&
+          !entity.components.some((c) => c.type === 'CharacterController') && (
+            <button
+              type="button"
+              onClick={() => {
+                executeCommands(
+                  [
+                    {
+                      type: 'ADD_COMPONENT',
+                      entityId: entity.id,
+                      componentType: 'CharacterController',
+                    },
+                    ...(entity.components.some((c) => c.type === 'Collider')
+                      ? []
+                      : [
+                          {
+                            type: 'ADD_COMPONENT' as const,
+                            entityId: entity.id,
+                            componentType: 'Collider' as const,
+                          },
+                        ]),
+                  ],
+                  `Made "${entity.name}" playable (CharacterController + Collider).`
+                );
+                showToast(`${entity.name} is now playable!`);
+              }}
+              className="w-full py-1.5 px-2.5 rounded-md bg-[#3d2d25] hover:bg-[#e07a42] text-[#ffb692] hover:text-[#1a0a00] border border-[#e07a42]/70 text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Gamepad2 className="w-3.5 h-3.5" />
+              <span>Make Playable Character (1-Click)</span>
+            </button>
+          )}
         {/* Entity Identity Bar */}
         <div className="bg-[#121318] border border-[#2f3035] rounded-md p-2 space-y-2">
           <div className="flex items-center gap-1.5">

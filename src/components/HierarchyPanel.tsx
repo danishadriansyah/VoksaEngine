@@ -3,6 +3,7 @@ import {
   Camera,
   ChevronDown,
   ChevronRight,
+  Copy,
   Eye,
   EyeOff,
   Grid3X3,
@@ -52,6 +53,7 @@ export function HierarchyPanel() {
   const project = useEngineStore((s) => s.runtimeProject ?? s.project);
   const selectedEntityId = useEngineStore((s) => s.selectedEntityId);
   const selectEntity = useEngineStore((s) => s.selectEntity);
+  const duplicateEntity = useEngineStore((s) => s.duplicateEntity);
   const executeCommands = useEngineStore((s) => s.executeCommands);
 
   const [search, setSearch] = useState('');
@@ -80,7 +82,7 @@ export function HierarchyPanel() {
           name: label,
           preset,
           assetId: useSpriteAsset,
-          parentId: selectedEntityId,
+          parentId: null,
         },
       ],
       `Created ${label}.`
@@ -245,6 +247,18 @@ export function HierarchyPanel() {
               ) : (
                 <Unlock className="w-3 h-3" />
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                duplicateEntity(node.id);
+              }}
+              title="Duplicate (Ctrl+D)"
+              className="p-0.5 rounded hover:bg-[#34343a] text-[#b4b3bc] hover:text-[#5cd6ed]"
+            >
+              <Copy className="w-3 h-3" />
             </button>
 
             <button

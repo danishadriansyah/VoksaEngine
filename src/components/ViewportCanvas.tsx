@@ -3,6 +3,7 @@ import {
   Crosshair,
   Grid3X3,
   Hand,
+  Home,
   Magnet,
   Maximize2,
   Move,
@@ -44,6 +45,9 @@ export function ViewportCanvas() {
   const hudPreviewInEditor = useEngineStore((s) => s.hudPreviewInEditor);
   const stepSignal = useEngineStore((s) => s.stepSignal);
   const focusSignal = useEngineStore((s) => s.focusSignal);
+  const resetCameraSignal = useEngineStore((s) => s.resetCameraSignal);
+  const burstPreviewSignal = useEngineStore((s) => s.burstPreviewSignal);
+  const toastMessage = useEngineStore((s) => s.toastMessage);
   const stats = useEngineStore((s) => s.stats);
 
   const selectEntity = useEngineStore((s) => s.selectEntity);
@@ -53,9 +57,14 @@ export function ViewportCanvas() {
   const executeCommands = useEngineStore((s) => s.executeCommands);
   const setStats = useEngineStore((s) => s.setStats);
   const triggerFocus = useEngineStore((s) => s.triggerFocus);
+  const triggerResetCamera = useEngineStore((s) => s.triggerResetCamera);
+  const showToast = useEngineStore((s) => s.showToast);
   const log = useConsoleStore((s) => s.log);
 
   const activeScene = getActiveScene(activeProject);
+  const selectedEntity = selectedEntityId
+    ? activeScene.entities[selectedEntityId] ?? null
+    : null;
   const hasCharacterController = Object.values(activeScene.entities).some(
     (ent) =>
       ent.visible &&
@@ -133,6 +142,18 @@ export function ViewportCanvas() {
       runtimeRef.current?.focusSelected();
     }
   }, [focusSignal]);
+
+  useEffect(() => {
+    if (resetCameraSignal > 0) {
+      runtimeRef.current?.resetCameraView();
+    }
+  }, [resetCameraSignal]);
+
+  useEffect(() => {
+    if (burstPreviewSignal) {
+      runtimeRef.current?.triggerParticleBurst(burstPreviewSignal.entityId);
+    }
+  }, [burstPreviewSignal]);
 
   const spawnAssetAtWorld = (assetId: string, worldPos: Vec3) => {
     const proj = useEngineStore.getState().project;
@@ -217,6 +238,7 @@ export function ViewportCanvas() {
         assets.map((asset) => ({ type: 'IMPORT_ASSET' as const, asset })),
         `Imported ${assets.length} asset(s) via viewport drop.`
       );
+      showToast(`Imported ${assets.length} asset(s)`);
       // Automatically spawn the first dropped visual asset right where the user dropped it
       const firstVisual = assets.find(
         (a) =>
@@ -362,6 +384,15 @@ export function ViewportCanvas() {
             >
               <Crosshair className="w-3.5 h-3.5" />
             </button>
+
+            <button
+              type="button"
+              onClick={triggerResetCamera}
+              title="Reset Viewport Camera"
+              className="p-1 rounded text-[#b4b3bc] hover:bg-[#292a2f] hover:text-[#e3e2e8] cursor-pointer"
+            >
+              <Home className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       )}
@@ -417,6 +448,25 @@ export function ViewportCanvas() {
           WASD / Arrows Move · Space / W Jump · J Attack · E Talk to NPC · Stop restores Editor Scene
         </div>
       )}
+
+      {/* Bottom-Right Selected Entity World Coords & Toast */}
+      <div className="absolute bottom-2 right-2.5 flex items-center gap-2 pointer-events-none z-30">
+        {toastMessage && (
+          <div className="px-2.5 py-1 rounded bg-[#3d2d25]/95 border border-[#e07a42] font-mono text-[10px] font-semibold text-[#ffb692] shadow-lg">
+            {toastMessage}
+          </div>
+        )}
+        {playState === 'stopped' && selectedEntity && (
+          <div className="px-2 py-0.5 rounded bg-[#121318]/85 border border-[#2f3035] font-mono text-[10px] text-[#b4b3bc] tabular-nums">
+            <span className="text-[#5cd6ed] mr-1.5">{selectedEntity.name}</span>
+            <span>
+              ({selectedEntity.transform.position[0].toFixed(1)},{' '}
+              {selectedEntity.transform.position[1].toFixed(1)},{' '}
+              {selectedEntity.transform.position[2].toFixed(1)})
+            </span>
+          </div>
+        )}
+      </div>
 
       {/* Drag-and-Drop Overlay */}
       {dragOver && (

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import {
   cloneProject,
   executeSceneCommands,
+  generateId,
   getActiveScene,
 } from '../engine/commandDispatcher';
 import { createStarterProject } from '../engine/projectFactory';
@@ -19,6 +20,7 @@ export type BottomDockTab = 'assets' | 'tilemap' | 'audio' | 'console';
 
 const MAX_UNDO_HISTORY = 80;
 let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 function scheduleAutosave(project: VoksaProject): void {
   if (autosaveTimer) clearTimeout(autosaveTimer);
@@ -41,6 +43,9 @@ interface EngineStoreState {
   hudPreviewInEditor: boolean;
   stepSignal: number;
   focusSignal: number;
+  resetCameraSignal: number;
+  burstPreviewSignal: { entityId: string; seq: number } | null;
+  toastMessage: string | null;
   bottomTab: BottomDockTab;
   aiDrawerOpen: boolean;
   stats: { fps: number; entities: number; drawCalls: number };
@@ -48,6 +53,7 @@ interface EngineStoreState {
   executeCommands: (commands: SceneCommand[], logLabel?: string) => SceneCommandResult;
   undo: () => void;
   redo: () => void;
+  duplicateEntity: (entityId: string) => void;
   selectEntity: (entityId: string | null) => void;
   selectAsset: (assetId: string | null) => void;
   setGizmoMode: (mode: GizmoMode) => void;
@@ -59,6 +65,9 @@ interface EngineStoreState {
   toggleAiDrawer: () => void;
   setStats: (stats: { fps: number; entities: number; drawCalls: number }) => void;
   triggerFocus: () => void;
+  triggerResetCamera: () => void;
+  triggerBurstPreview: (entityId: string) => void;
+  showToast: (message: string) => void;
 
   play: () => void;
   pause: () => void;
@@ -91,6 +100,9 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
   hudPreviewInEditor: false,
   stepSignal: 0,
   focusSignal: 0,
+  resetCameraSignal: 0,
+  burstPreviewSignal: null,
+  toastMessage: null,
   bottomTab: 'assets',
   aiDrawerOpen: false,
   stats: { fps: 60, entities: 7, drawCalls: 0 },
@@ -159,6 +171,7 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
     });
     scheduleAutosave(previous);
     useConsoleStore.getState().log('info', 'History', 'Undo applied.');
+    get().showToast('Undo');
   },
 
   redo: () => {
@@ -180,6 +193,39 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
     });
     scheduleAutosave(nextProj);
     useConsoleStore.getState().log('info', 'History', 'Redo applied.');
+    get().showToast('Redo');
+  },
+
+  duplicateEntity: (entityId) => {
+    const state = get();
+    if (state.playState !== 'stopped') return;
+    const scene = getActiveScene(state.project);
+    const src = scene.entities[entityId];
+    if (!src) return;
+    const clonedComps = JSON.parse(JSON.stringify(src.components)).map(
+      (c: Record<string, unknown>) => ({ ...c, id: generateId('cmp') })
+    );
+    state.executeCommands(
+      [
+        {
+          type: 'CREATE_ENTITY',
+          name: `${src.name} Copy`,
+          parentId: src.parentId,
+          transform: {
+            position: [
+              Math.round((src.transform.position[0] + 0.75) * 1000) / 1000,
+              src.transform.position[1],
+              src.transform.position[2],
+            ],
+            rotation: [...src.transform.rotation],
+            scale: [...src.transform.scale],
+          },
+          components: clonedComps,
+        },
+      ],
+      `Duplicated "${src.name}".`
+    );
+    get().showToast(`Duplicated ${src.name}`);
   },
 
   selectEntity: (entityId) =>
@@ -217,6 +263,25 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
   setStats: (stats) => set({ stats }),
 
   triggerFocus: () => set((s) => ({ focusSignal: s.focusSignal + 1 })),
+
+  triggerResetCamera: () =>
+    set((s) => ({ resetCameraSignal: s.resetCameraSignal + 1 })),
+
+  triggerBurstPreview: (entityId) =>
+    set((s) => ({
+      burstPreviewSignal: {
+        entityId,
+        seq: (s.burstPreviewSignal?.seq ?? 0) + 1,
+      },
+    })),
+
+  showToast: (message) => {
+    if (toastTimer) clearTimeout(toastTimer);
+    set({ toastMessage: message });
+    toastTimer = setTimeout(() => {
+      set({ toastMessage: null });
+    }, 2400);
+  },
 
   play: () => {
     const state = get();

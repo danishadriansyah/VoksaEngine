@@ -1,5 +1,7 @@
 import {
   Box,
+  ChevronDown,
+  ChevronUp,
   Eraser,
   FolderArchive,
   Grid3X3,
@@ -16,13 +18,13 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createDefaultSettings,
   generateId,
   getActiveScene,
 } from '../engine/commandDispatcher';
-import { BUILTIN_TILE_PALETTE } from '../engine/tilePalette';
+import { BUILTIN_TILE_PALETTE, parseTileKey } from '../engine/tilePalette';
 import { importAssetFiles } from '../engine/voksaPixelImporter';
 import { AudioMixer, type RetroSfxName } from '../runtime/AudioMixer';
 import { useConsoleStore } from '../store/useConsoleStore';
@@ -43,6 +45,11 @@ export function BottomDock() {
   const executeCommands = useEngineStore((s) => s.executeCommands);
 
   const previewMixer = useMemo(() => new AudioMixer(), []);
+  useEffect(() => {
+    return () => {
+      previewMixer.dispose();
+    };
+  }, [previewMixer]);
 
   const logs = useConsoleStore((s) => s.logs);
   const log = useConsoleStore((s) => s.log);
@@ -51,6 +58,26 @@ export function BottomDock() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [assetQuery, setAssetQuery] = useState('');
   const [dragHover, setDragHover] = useState(false);
+  const [dockHeight, setDockHeight] = useState(196);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+
+  const startResizeDrag = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = dockCollapsed ? 196 : dockHeight;
+    if (dockCollapsed) setDockCollapsed(false);
+
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(120, Math.min(380, startH + (startY - ev.clientY)));
+      setDockHeight(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   const assets = Object.values(project.assets);
   const filteredAssets = assets.filter((a) =>
@@ -128,7 +155,17 @@ export function BottomDock() {
   };
 
   return (
-    <section className="h-48 bg-[#1a1b20] border-t border-[#2f3035] flex flex-col shrink-0">
+    <section
+      style={{ height: dockCollapsed ? 33 : dockHeight }}
+      className="bg-[#1a1b20] border-t border-[#2f3035] flex flex-col shrink-0 relative"
+    >
+      {/* Top Drag-to-Resize Handle */}
+      <div
+        onMouseDown={startResizeDrag}
+        title="Drag to resize dock height"
+        className="absolute -top-1 inset-x-0 h-2 cursor-ns-resize z-20 hover:bg-[#e07a42]/40 transition-colors"
+      />
+
       {/* Tab Header */}
       <div className="h-8 bg-[#1e1f24] border-b border-[#2f3035] px-2 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-1">
@@ -267,18 +304,47 @@ export function BottomDock() {
         )}
 
         {bottomTab === 'console' && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={clearLogs}
+              className="px-2 py-0.5 rounded text-[11px] text-[#b4b3bc] hover:text-[#e3e2e8] hover:bg-[#292a2f] cursor-pointer"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={() => setDockCollapsed((c) => !c)}
+              title={dockCollapsed ? 'Expand Bottom Dock' : 'Collapse Bottom Dock'}
+              className="p-1 rounded hover:bg-[#292a2f] text-[#b4b3bc] cursor-pointer"
+            >
+              {dockCollapsed ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+        )}
+
+        {bottomTab !== 'console' && (
           <button
             type="button"
-            onClick={clearLogs}
-            className="px-2 py-0.5 rounded text-[11px] text-[#b4b3bc] hover:text-[#e3e2e8] hover:bg-[#292a2f] cursor-pointer"
+            onClick={() => setDockCollapsed((c) => !c)}
+            title={dockCollapsed ? 'Expand Bottom Dock' : 'Collapse Bottom Dock'}
+            className="p-1 rounded hover:bg-[#292a2f] text-[#b4b3bc] cursor-pointer ml-1.5"
           >
-            Clear
+            {dockCollapsed ? (
+              <ChevronUp className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" />
+            )}
           </button>
         )}
       </div>
 
       {/* Tab Body */}
-      {bottomTab === 'assets' && (
+      {!dockCollapsed && bottomTab === 'assets' && (
         <div
           className={`flex-1 overflow-x-auto overflow-y-auto p-2 ${
             dragHover ? 'bg-[#004e5a]/25 ring-1 ring-inset ring-[#5cd6ed]' : ''
@@ -414,7 +480,7 @@ export function BottomDock() {
         </div>
       )}
 
-      {bottomTab === 'tilemap' && (() => {
+      {!dockCollapsed && bottomTab === 'tilemap' && (() => {
         const activeTilemapEntity =
           tilemapEntities.find((e) => e.id === selectedEntityId) ??
           tilemapEntities[0] ??
@@ -537,6 +603,34 @@ export function BottomDock() {
                       ? 'Auto-Collider ON'
                       : 'Collider OFF'}
                   </span>
+
+                  {Object.keys(activeTilemapComp.tiles).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cells = Object.keys(activeTilemapComp.tiles)
+                          .map((k) => parseTileKey(k))
+                          .filter((p): p is [number, number, number] => p !== null)
+                          .map(([x, y, z]) => ({ x, y, z, tileId: null }));
+                        if (cells.length > 0) {
+                          executeCommands(
+                            [
+                              {
+                                type: 'PAINT_TILES',
+                                entityId: activeTilemapEntity.id,
+                                cells,
+                              },
+                            ],
+                            `Cleared ${cells.length} tile(s) from "${activeTilemapEntity.name}".`
+                          );
+                        }
+                      }}
+                      title="Clear all painted tiles (Undoable)"
+                      className="px-2 py-1 rounded bg-[#292a2f] hover:bg-[#3d2022] border border-[#3f4149] hover:border-[#f87171]/60 text-[10px] text-[#b4b3bc] hover:text-[#f87171] cursor-pointer"
+                    >
+                      Clear Tiles
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -594,7 +688,7 @@ export function BottomDock() {
         );
       })()}
 
-      {bottomTab === 'audio' && (() => {
+      {!dockCollapsed && bottomTab === 'audio' && (() => {
         const mixer = project.settings.audioMixer ?? createDefaultSettings().audioMixer!;
         const audioClips = assets.filter((a) => a.kind === 'audio');
         const retroList: Array<{ id: RetroSfxName; label: string }> = [
@@ -725,7 +819,7 @@ export function BottomDock() {
         );
       })()}
 
-      {bottomTab === 'console' && (
+      {!dockCollapsed && bottomTab === 'console' && (
         <div className="flex-1 overflow-y-auto p-2 font-mono text-[11px] space-y-1 bg-[#0d0e13]">
           {logs.length === 0 ? (
             <div className="text-[#76767d] px-1">No console logs.</div>

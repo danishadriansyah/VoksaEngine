@@ -57,6 +57,14 @@ export function App() {
         return;
       }
 
+      if (ctrl && e.key.toLowerCase() === 'd') {
+        if (state.selectedEntityId && state.playState === 'stopped') {
+          e.preventDefault();
+          state.duplicateEntity(state.selectedEntityId);
+        }
+        return;
+      }
+
       if (ctrl) return;
 
       if (state.playState !== 'stopped') return;

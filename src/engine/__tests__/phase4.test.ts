@@ -101,5 +101,9 @@ describe('Phase 4 AI Copilot, MCP URL Helpers & Standalone HTML5 Export', () => 
     const runtimeSrc = generateStandaloneRuntimeJs();
     expect(runtimeSrc).toContain('bootGame');
     expect(runtimeSrc).toContain('THREE.NearestFilter');
+
+    // Verify generated runtime.js parses as 100% valid JavaScript syntax
+    const withoutImports = runtimeSrc.replace(/^import\s+.*$/gm, '');
+    expect(() => new Function(withoutImports)).not.toThrow();
   });
 });

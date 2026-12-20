@@ -1,5 +1,5 @@
 import { CheckCircle2, Download, FileJson, Globe, Package, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getActiveScene } from '../engine/commandDispatcher';
 import { downloadProjectFile } from '../engine/projectSerializer';
 import { downloadStandaloneHtml5Zip } from '../engine/standaloneExporter';
@@ -20,6 +20,13 @@ export function ExportGameModal({ open, onClose }: ExportGameModalProps) {
   const [showControls, setShowControls] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [doneFilename, setDoneFilename] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setTitle(project.name);
+      setDoneFilename(null);
+    }
+  }, [open, project.name]);
 
   if (!open) return null;
 
