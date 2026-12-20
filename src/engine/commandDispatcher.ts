@@ -9,6 +9,7 @@ import type {
   EntityNode,
   EntityPreset,
   HudConfig,
+  PostProcessingConfig,
   ProjectSettings,
   Scene,
   Transform,
@@ -61,6 +62,25 @@ export function createDefaultSettings(): ProjectSettings {
   };
 }
 
+export function createDefaultPostProcessing(): PostProcessingConfig {
+  return {
+    enabled: true,
+    bloomEnabled: true,
+    bloomStrength: 0.42,
+    bloomThreshold: 0.62,
+    bloomRadius: 0.45,
+    tiltShiftEnabled: true,
+    tiltShiftFocus: 0.52,
+    tiltShiftAmount: 0.35,
+    vignetteEnabled: true,
+    vignetteIntensity: 0.32,
+    pixelateEnabled: false,
+    pixelSize: 3,
+    saturation: 1.08,
+    contrast: 1.04,
+  };
+}
+
 export function createDefaultHud(): HudConfig {
   return {
     enabled: true,
@@ -69,11 +89,15 @@ export function createDefaultHud(): HudConfig {
     hpCurrent: 100,
     hpMax: 100,
     hpColor: '#4ade80',
+    hpPos: { x: 2, y: 12 },
     showScore: true,
     scoreLabel: 'EMBER',
     scoreValue: 0,
+    scorePos: { x: 82, y: 12 },
     showControlsHint: true,
     bannerText: '',
+    bannerPos: { x: 42, y: 12 },
+    customWidgets: [],
   };
 }
 
@@ -103,6 +127,7 @@ export function createDefaultComponent(
         castShadow: true,
         receiveShadow: true,
         pivotY: 'bottom',
+        animationEvents: [],
         ...overrides,
       } as EntityComponent;
     case 'MeshRenderer':
@@ -995,6 +1020,13 @@ export function executeSceneCommands(
         }
         if (typeof cmd.patch.fogFar === 'number') {
           targetScene.fogFar = Math.max(1, cmd.patch.fogFar);
+          changed = true;
+        }
+        if (cmd.patch.postProcessing) {
+          targetScene.postProcessing = {
+            ...(targetScene.postProcessing ?? createDefaultPostProcessing()),
+            ...cmd.patch.postProcessing,
+          };
           changed = true;
         }
         break;

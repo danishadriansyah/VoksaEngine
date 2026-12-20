@@ -8,7 +8,9 @@ import { InspectorPanel } from './components/InspectorPanel';
 import { TopHeaderBar } from './components/TopHeaderBar';
 import { ViewportCanvas } from './components/ViewportCanvas';
 import { mcpSceneBridge } from './engine/mcpSceneBridge';
+import { voksaLiveSync } from './engine/voksaLiveSync';
 import { useAIStore } from './store/useAIStore';
+import { useConsoleStore } from './store/useConsoleStore';
 import { useEngineStore } from './store/useEngineStore';
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -32,8 +34,27 @@ export function App() {
     if (ai.mode === 'mcp' && ai.mcpAutoReconnect && ai.mcpWsUrl.trim()) {
       mcpSceneBridge.connect();
     }
+
+    voksaLiveSync.start({
+      onSpriteSynced: (asset, sourceLabel) => {
+        const store = useEngineStore.getState();
+        store.executeCommands(
+          [{ type: 'IMPORT_ASSET', asset }],
+          `Live Sync [${sourceLabel}]: updated "${asset.name}".`
+        );
+        store.showToast(`Live Sync: ${asset.name}`);
+      },
+      onStatusChange: (status) => {
+        useEngineStore.getState().setWatchedSyncFiles(status.watchedFiles);
+      },
+      onError: (msg) => {
+        useConsoleStore.getState().log('warn', 'LiveSync', msg);
+      },
+    });
+
     return () => {
       mcpSceneBridge.disconnect();
+      voksaLiveSync.stop();
     };
   }, [hydrateFromAutosave]);
 

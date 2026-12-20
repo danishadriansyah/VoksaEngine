@@ -18,6 +18,7 @@ export function ExportGameModal({ open, onClose }: ExportGameModalProps) {
   const [title, setTitle] = useState(project.name);
   const [showRestart, setShowRestart] = useState(true);
   const [showControls, setShowControls] = useState(true);
+  const [offlineBundle, setOfflineBundle] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [doneFilename, setDoneFilename] = useState<string | null>(null);
 
@@ -42,12 +43,14 @@ export function ExportGameModal({ open, onClose }: ExportGameModalProps) {
         title: title.trim() || project.name,
         showRestartButton: showRestart,
         showControlsBar: showControls,
+        offlineBundle,
+        includePwaManifest: true,
       });
       setDoneFilename(filename);
       log(
         'info',
         'Export',
-        `Built standalone HTML5 game package "${filename}" (ready for itch.io / Netlify).`
+        `Built ${offlineBundle ? '100% offline' : 'CDN'} HTML5 game package "${filename}" (itch.io / Netlify ready).`
       );
     } catch (err) {
       log(
@@ -110,36 +113,57 @@ export function ExportGameModal({ open, onClose }: ExportGameModalProps) {
             />
           </label>
 
-          <div className="flex items-center gap-4 text-[11px] text-[#b4b3bc]">
-            <label className="flex items-center gap-1.5 cursor-pointer">
+          <div className="space-y-2 text-[11px] text-[#b4b3bc]">
+            <div className="flex items-center gap-4">
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showRestart}
+                  onChange={(e) => setShowRestart(e.target.checked)}
+                  className="accent-[#e07a42]"
+                />
+                <span>Restart Button</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showControls}
+                  onChange={(e) => setShowControls(e.target.checked)}
+                  className="accent-[#e07a42]"
+                />
+                <span>Controls Hint Bar</span>
+              </label>
+            </div>
+            <label className="flex items-start gap-2 rounded bg-[#121318] border border-[#2f3035] p-2 cursor-pointer">
               <input
                 type="checkbox"
-                checked={showRestart}
-                onChange={(e) => setShowRestart(e.target.checked)}
-                className="accent-[#e07a42]"
+                checked={offlineBundle}
+                onChange={(e) => setOfflineBundle(e.target.checked)}
+                className="accent-[#5cd6ed] mt-0.5"
               />
-              <span>Restart Button</span>
-            </label>
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={showControls}
-                onChange={(e) => setShowControls(e.target.checked)}
-                className="accent-[#e07a42]"
-              />
-              <span>Controls Hint Bar</span>
+              <div>
+                <div className="font-semibold text-[#e3e2e8]">
+                  100% Self-Contained Offline Bundle (Zero CDN + PWA)
+                </div>
+                <div className="text-[10px] text-[#76767d]">
+                  Embeds local Three.js ESM + GLTFLoader + `manifest.webmanifest`
+                  inside `.zip` (~1.2 MB). Uncheck for lightweight CDN package.
+                </div>
+              </div>
             </label>
           </div>
 
           <div className="rounded-md bg-[#121318] border border-[#2f3035] p-2.5 space-y-1 text-[11px] text-[#b4b3bc]">
             <div className="flex items-center gap-1.5 font-semibold text-[#e3e2e8]">
               <Globe className="w-3.5 h-3.5 text-[#5cd6ed]" />
-              <span>Ready for itch.io & Netlify Drop</span>
+              <span>Ready for itch.io, Netlify Drop & Offline Play</span>
             </div>
             <p className="text-[10px] text-[#76767d] leading-relaxed">
               Bundles `index.html`, zero-React `runtime.js` (Three.js + physics +
-              particles + HUD/dialogue + retro SFX), and embedded `game-data.js`.
-              Upload `.zip` straight to itch.io or unzip onto Netlify Drop.
+              particles + Visual HUD layout + retro SFX), and embedded `game-data.js`.
+              {offlineBundle
+                ? ' Runs offline with zero external CDN requests.'
+                : ' Loads Three.js from unpkg CDN.'}
             </p>
           </div>
 

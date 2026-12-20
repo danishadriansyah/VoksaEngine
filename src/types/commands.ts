@@ -4,6 +4,7 @@ import type {
   CameraMode,
   EntityPreset,
   HudConfig,
+  PostProcessingConfig,
   ProjectSettings,
   Transform,
   VoksaProject,
@@ -109,6 +110,7 @@ export type SceneCommand =
         fogColor?: string;
         fogNear?: number;
         fogFar?: number;
+        postProcessing?: Partial<PostProcessingConfig>;
       };
     }
   | {

@@ -28,6 +28,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import {
   createDefaultHud,
+  createDefaultPostProcessing,
   generateId,
   getActiveScene,
 } from '../engine/commandDispatcher';
@@ -40,6 +41,8 @@ import type {
   EventActionType,
   EventTriggerType,
   ParticlePreset,
+  SpriteAnimEventAction,
+  SpriteAnimationEvent,
   SpriteRendererComponent,
   VisualEventRule,
 } from '../types/components';
@@ -272,11 +275,14 @@ export function InspectorPanel() {
   const selectedEntityId = useEngineStore((s) => s.selectedEntityId);
   const selectedAssetId = useEngineStore((s) => s.selectedAssetId);
   const hudPreviewInEditor = useEngineStore((s) => s.hudPreviewInEditor);
+  const hudEditMode = useEngineStore((s) => s.hudEditMode);
   const toggleHudPreview = useEngineStore((s) => s.toggleHudPreview);
+  const toggleHudEditMode = useEngineStore((s) => s.toggleHudEditMode);
   const executeCommands = useEngineStore((s) => s.executeCommands);
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSearch, setPickerSearch] = useState('');
+  const [selectedAnimFrame, setSelectedAnimFrame] = useState(0);
 
   const scene = getActiveScene(project);
   const entity = selectedEntityId ? scene.entities[selectedEntityId] : null;
@@ -492,6 +498,10 @@ export function InspectorPanel() {
 
   if (!entity) {
     const hud = project.hud ?? createDefaultHud();
+    const pp = scene.postProcessing ?? createDefaultPostProcessing();
+    const patchPP = (patch: Partial<typeof pp>) => {
+      executeCommands([{ type: 'UPDATE_SCENE', patch: { postProcessing: patch } }]);
+    };
     return (
       <aside className="w-80 bg-[#1a1b20] border-l border-[#2f3035] flex flex-col shrink-0 min-h-0">
         <div className="h-8 px-2.5 bg-[#1e1f24] border-b border-[#2f3035] flex items-center gap-1.5 shrink-0">
@@ -645,24 +655,176 @@ export function InspectorPanel() {
             )}
           </div>
 
-          {/* In-Game HUD / UI Canvas Settings */}
+          {/* HD-2D Post-Processing Pipeline (Phase 7) */}
           <div className="border-t border-[#2f3035] pt-3 space-y-2">
             <div className="flex items-center justify-between">
-              <span className="font-headline text-[11px] uppercase tracking-wider text-[#5cd6ed]">
-                In-Game HUD Canvas
+              <span className="font-headline text-[11px] uppercase tracking-wider text-[#ffb692]">
+                HD-2D Post-Processing
               </span>
-              <button
-                type="button"
-                onClick={toggleHudPreview}
-                className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] border cursor-pointer ${
-                  hudPreviewInEditor
-                    ? 'bg-[#004e5a] border-[#5cd6ed] text-[#5cd6ed]'
-                    : 'bg-[#292a2f] border-[#3f4149] text-[#b4b3bc]'
-                }`}
-              >
-                <Eye className="w-3 h-3" />
-                <span>Preview</span>
-              </button>
+              <label className="flex items-center gap-1 text-[10px] text-[#b4b3bc] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={pp.enabled}
+                  onChange={(e) => patchPP({ enabled: e.target.checked })}
+                  className="accent-[#e07a42]"
+                />
+                <span>Active</span>
+              </label>
+            </div>
+
+            {pp.enabled && (
+              <div className="space-y-2 bg-[#121318] border border-[#2f3035] rounded p-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pp.bloomEnabled}
+                      onChange={(e) => patchPP({ bloomEnabled: e.target.checked })}
+                      className="accent-[#e07a42]"
+                    />
+                    <span>Unreal Bloom</span>
+                  </label>
+                  <span className="font-mono text-[10px] text-[#ffb692]">
+                    {pp.bloomStrength.toFixed(2)}
+                  </span>
+                </div>
+                {pp.bloomEnabled && (
+                  <input
+                    type="range"
+                    min={0}
+                    max={1.8}
+                    step={0.05}
+                    value={pp.bloomStrength}
+                    onChange={(e) =>
+                      patchPP({ bloomStrength: parseFloat(e.target.value) })
+                    }
+                    className="w-full vk-slider"
+                  />
+                )}
+
+                <div className="flex items-center justify-between text-[11px]">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pp.tiltShiftEnabled}
+                      onChange={(e) =>
+                        patchPP({ tiltShiftEnabled: e.target.checked })
+                      }
+                      className="accent-[#e07a42]"
+                    />
+                    <span>Tilt-Shift DoF</span>
+                  </label>
+                  <span className="font-mono text-[10px] text-[#5cd6ed]">
+                    {pp.tiltShiftAmount.toFixed(2)}
+                  </span>
+                </div>
+                {pp.tiltShiftEnabled && (
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={pp.tiltShiftAmount}
+                    onChange={(e) =>
+                      patchPP({ tiltShiftAmount: parseFloat(e.target.value) })
+                    }
+                    className="w-full vk-slider"
+                  />
+                )}
+
+                <div className="flex items-center justify-between text-[11px]">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pp.vignetteEnabled}
+                      onChange={(e) =>
+                        patchPP({ vignetteEnabled: e.target.checked })
+                      }
+                      className="accent-[#e07a42]"
+                    />
+                    <span>Vignette</span>
+                  </label>
+                  <span className="font-mono text-[10px] text-[#b4b3bc]">
+                    {pp.vignetteIntensity.toFixed(2)}
+                  </span>
+                </div>
+                {pp.vignetteEnabled && (
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={pp.vignetteIntensity}
+                    onChange={(e) =>
+                      patchPP({ vignetteIntensity: parseFloat(e.target.value) })
+                    }
+                    className="w-full vk-slider"
+                  />
+                )}
+
+                <div className="flex items-center justify-between text-[11px]">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pp.pixelateEnabled}
+                      onChange={(e) =>
+                        patchPP({ pixelateEnabled: e.target.checked })
+                      }
+                      className="accent-[#e07a42]"
+                    />
+                    <span>Retro Pixelate Pass</span>
+                  </label>
+                  <span className="font-mono text-[10px] text-[#4ade80]">
+                    {pp.pixelSize}px
+                  </span>
+                </div>
+                {pp.pixelateEnabled && (
+                  <input
+                    type="range"
+                    min={2}
+                    max={8}
+                    step={1}
+                    value={pp.pixelSize}
+                    onChange={(e) =>
+                      patchPP({ pixelSize: parseInt(e.target.value, 10) || 3 })
+                    }
+                    className="w-full vk-slider"
+                  />
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* In-Game HUD / UI Canvas Designer */}
+          <div className="border-t border-[#2f3035] pt-3 space-y-2">
+            <div className="flex items-center justify-between gap-1">
+              <span className="font-headline text-[11px] uppercase tracking-wider text-[#5cd6ed]">
+                Visual HUD Canvas
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={toggleHudEditMode}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+                    hudEditMode
+                      ? 'bg-[#e07a42] border-[#ffb692] text-[#1a0a00]'
+                      : 'bg-[#292a2f] border-[#3f4149] text-[#ffb692]'
+                  }`}
+                >
+                  {hudEditMode ? 'Done' : 'Design'}
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleHudPreview}
+                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] border cursor-pointer ${
+                    hudPreviewInEditor
+                      ? 'bg-[#004e5a] border-[#5cd6ed] text-[#5cd6ed]'
+                      : 'bg-[#292a2f] border-[#3f4149] text-[#b4b3bc]'
+                  }`}
+                >
+                  <Eye className="w-3 h-3" />
+                </button>
+              </div>
             </div>
 
             <div className="flex items-center gap-3 text-[11px] text-[#b4b3bc]">
@@ -752,6 +914,115 @@ export function InspectorPanel() {
                   className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
                 />
               </label>
+            </div>
+
+            {/* Custom Draggable HUD Labels */}
+            <div className="space-y-1.5 pt-1">
+              {(hud.customWidgets ?? []).map((w) => (
+                <div
+                  key={w.id}
+                  className="flex items-center gap-1 bg-[#121318] border border-[#2f3035] rounded p-1"
+                >
+                  <input
+                    value={w.text}
+                    onChange={(e) =>
+                      executeCommands([
+                        {
+                          type: 'UPDATE_HUD',
+                          patch: {
+                            customWidgets: (hud.customWidgets ?? []).map((item) =>
+                              item.id === w.id
+                                ? { ...item, text: e.target.value }
+                                : item
+                            ),
+                          },
+                        },
+                      ])
+                    }
+                    className="flex-1 min-w-0 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-0.5 text-[10px]"
+                  />
+                  <input
+                    type="color"
+                    value={w.color}
+                    onChange={(e) =>
+                      executeCommands([
+                        {
+                          type: 'UPDATE_HUD',
+                          patch: {
+                            customWidgets: (hud.customWidgets ?? []).map((item) =>
+                              item.id === w.id
+                                ? { ...item, color: e.target.value }
+                                : item
+                            ),
+                          },
+                        },
+                      ])
+                    }
+                    className="w-5 h-5 bg-transparent cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      executeCommands([
+                        {
+                          type: 'UPDATE_HUD',
+                          patch: {
+                            customWidgets: (hud.customWidgets ?? []).filter(
+                              (item) => item.id !== w.id
+                            ),
+                          },
+                        },
+                      ])
+                    }
+                    className="text-[#76767d] hover:text-[#f87171] p-0.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = [
+                      ...(hud.customWidgets ?? []),
+                      {
+                        id: generateId('hudw'),
+                        text: 'QUEST: Claim Forge Relic',
+                        color: '#5cd6ed',
+                        bgColor: 'rgba(18,19,24,0.88)',
+                        x: 2,
+                        y: 22,
+                      },
+                    ];
+                    executeCommands([
+                      { type: 'UPDATE_HUD', patch: { customWidgets: next } },
+                    ]);
+                  }}
+                  className="flex-1 py-1 rounded bg-[#292a2f] hover:bg-[#34343a] border border-[#3f4149] text-[10px] text-[#5cd6ed] cursor-pointer"
+                >
+                  + Add HUD Label
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    executeCommands([
+                      {
+                        type: 'UPDATE_HUD',
+                        patch: {
+                          hpPos: { x: 2, y: 12 },
+                          scorePos: { x: 82, y: 12 },
+                          bannerPos: { x: 42, y: 12 },
+                        },
+                      },
+                    ])
+                  }
+                  className="px-2 py-1 rounded bg-[#292a2f] hover:bg-[#34343a] border border-[#3f4149] text-[10px] text-[#b4b3bc] cursor-pointer"
+                >
+                  Reset Pos
+                </button>
+              </div>
             </div>
           </div>
 
@@ -989,6 +1260,119 @@ export function InspectorPanel() {
                 </label>
               ))}
             </div>
+
+            {/* Phase 6 Frame Animation Event Track */}
+            {spritesheet && (
+              <div className="border-t border-[#2f3035] pt-2 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-headline text-[10px] font-semibold uppercase tracking-wider text-[#5cd6ed]">
+                    Frame Events ({(comp.animationEvents ?? []).length})
+                  </span>
+                  <span className="font-mono text-[9px] text-[#76767d]">
+                    Frame #{selectedAnimFrame}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-1">
+                  {spritesheet.metadata.frames.map((fr) => {
+                    const hasEvents = (comp.animationEvents ?? []).some(
+                      (ev) => ev.frameIndex === fr.index
+                    );
+                    const isPicked = selectedAnimFrame === fr.index;
+                    return (
+                      <button
+                        key={fr.index}
+                        type="button"
+                        onClick={() => setSelectedAnimFrame(fr.index)}
+                        className={`relative w-6 h-6 rounded font-mono text-[10px] border transition-colors cursor-pointer ${
+                          isPicked
+                            ? 'bg-[#e07a42] text-[#1a0a00] border-[#ffb692] font-bold'
+                            : 'bg-[#0d0e13] text-[#b4b3bc] border-[#2f3035] hover:border-[#5cd6ed]'
+                        }`}
+                      >
+                        {fr.index}
+                        {hasEvents && (
+                          <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#5cd6ed] border border-[#0d0e13]" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {(comp.animationEvents ?? [])
+                  .filter((ev) => ev.frameIndex === selectedAnimFrame)
+                  .map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="flex items-center gap-1 bg-[#0d0e13] border border-[#2f3035] rounded p-1"
+                    >
+                      <select
+                        value={ev.action}
+                        onChange={(e) => {
+                          const next = (comp.animationEvents ?? []).map((item) =>
+                            item.id === ev.id
+                              ? {
+                                  ...item,
+                                  action: e.target.value as SpriteAnimEventAction,
+                                }
+                              : item
+                          );
+                          patchComponent(comp.id, { animationEvents: next });
+                        }}
+                        className="bg-[#1a1b20] border border-[#2f3035] rounded px-1 py-0.5 text-[10px] text-[#ffb692]"
+                      >
+                        <option value="PLAY_SFX">SFX</option>
+                        <option value="SPAWN_PARTICLE">VFX</option>
+                        <option value="MELEE_HITBOX">Hitbox</option>
+                        <option value="LOG">Log</option>
+                      </select>
+                      <input
+                        value={ev.value}
+                        onChange={(e) => {
+                          const next = (comp.animationEvents ?? []).map((item) =>
+                            item.id === ev.id
+                              ? { ...item, value: e.target.value }
+                              : item
+                          );
+                          patchComponent(comp.id, { animationEvents: next });
+                        }}
+                        placeholder="dust / attack / 25"
+                        className="flex-1 min-w-0 bg-[#1a1b20] border border-[#2f3035] rounded px-1.5 py-0.5 font-mono text-[10px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = (comp.animationEvents ?? []).filter(
+                            (item) => item.id !== ev.id
+                          );
+                          patchComponent(comp.id, { animationEvents: next });
+                        }}
+                        className="text-[#76767d] hover:text-[#f87171] p-0.5 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextEv: SpriteAnimationEvent = {
+                      id: generateId('aev'),
+                      frameIndex: selectedAnimFrame,
+                      action: 'PLAY_SFX',
+                      value: 'attack',
+                    };
+                    patchComponent(comp.id, {
+                      animationEvents: [...(comp.animationEvents ?? []), nextEv],
+                    });
+                  }}
+                  className="w-full py-1 rounded bg-[#292a2f] hover:bg-[#34343a] border border-[#3f4149] text-[10px] text-[#5cd6ed] cursor-pointer"
+                >
+                  + Add Event on Frame #{selectedAnimFrame}
+                </button>
+              </div>
+            )}
           </div>
         );
       }

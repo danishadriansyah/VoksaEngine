@@ -28,6 +28,19 @@ interface BaseComponent {
 export type BillboardMode = 'none' | 'y-axis' | 'full';
 export type SpritePivotY = 'bottom' | 'center';
 
+export type SpriteAnimEventAction =
+  | 'PLAY_SFX'
+  | 'SPAWN_PARTICLE'
+  | 'MELEE_HITBOX'
+  | 'LOG';
+
+export interface SpriteAnimationEvent {
+  id: string;
+  frameIndex: number;
+  action: SpriteAnimEventAction;
+  value: string;
+}
+
 export interface SpriteRendererComponent extends BaseComponent {
   type: 'SpriteRenderer';
   assetId: string | null;
@@ -46,6 +59,7 @@ export interface SpriteRendererComponent extends BaseComponent {
   castShadow: boolean;
   receiveShadow: boolean;
   pivotY: SpritePivotY;
+  animationEvents?: SpriteAnimationEvent[];
 }
 
 export type PrimitiveMeshKind = 'box' | 'plane' | 'sphere' | 'cylinder';

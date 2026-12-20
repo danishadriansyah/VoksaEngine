@@ -3,41 +3,55 @@ import {
   FolderOpen,
   Heart,
   MessageSquare,
+  Move,
   RotateCcw,
   Save,
   Skull,
   Sparkles,
   Trophy,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { RuntimeUiSnapshot } from '../runtime/GameplayRuntime';
-import type { HudConfig } from '../types/project';
+import type { HudConfig, HudPos } from '../types/project';
 
 interface HudCanvasOverlayProps {
   playActive: boolean;
   previewInEditor: boolean;
+  hudEditMode: boolean;
   editorHud: HudConfig;
   runtimeUi: RuntimeUiSnapshot | null;
   hasCharacterController: boolean;
   onAdvanceDialogue: (choiceId?: string) => void;
   onCloseDialogue: () => void;
+  onUpdateHudPatch?: (patch: Partial<HudConfig>) => void;
+  onExitHudEdit?: () => void;
   onRestartPlay?: () => void;
   onSaveSlot?: () => void;
   onLoadSlot?: () => void;
 }
 
+type DragTarget =
+  | { kind: 'hp' }
+  | { kind: 'score' }
+  | { kind: 'banner' }
+  | { kind: 'custom'; id: string };
+
 export function HudCanvasOverlay({
   playActive,
   previewInEditor,
+  hudEditMode,
   editorHud,
   runtimeUi,
   hasCharacterController,
   onAdvanceDialogue,
   onCloseDialogue,
+  onUpdateHudPatch,
+  onExitHudEdit,
   onRestartPlay,
   onSaveSlot,
   onLoadSlot,
 }: HudCanvasOverlayProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const hud = playActive && runtimeUi ? runtimeUi.hud : editorHud;
   const activeDialogue = playActive ? runtimeUi?.activeDialogue ?? null : null;
   const interactPrompt = playActive ? runtimeUi?.interactPrompt ?? null : null;
@@ -45,6 +59,10 @@ export function HudCanvasOverlay({
   const sceneFadeActive = playActive && Boolean(runtimeUi?.sceneFadeActive);
   const statusToast = playActive ? runtimeUi?.statusToast ?? null : null;
 
+  const isDesigning = !playActive && hudEditMode;
+  const [dragPos, setDragPos] = useState<{ key: string; x: number; y: number } | null>(
+    null
+  );
   const [typedLen, setTypedLen] = useState(0);
   const fullText = activeDialogue?.node.text ?? '';
 
@@ -66,14 +84,106 @@ export function HudCanvasOverlay({
     return () => clearInterval(interval);
   }, [activeDialogue?.assetId, activeDialogue?.node.id, fullText]);
 
-  const showHud = hud.enabled && (playActive || previewInEditor);
+  const showHud = hud.enabled && (playActive || previewInEditor || isDesigning);
   if (!showHud && !playActive) return null;
+
+  const hpPos: HudPos = hud.hpPos ?? { x: 2, y: 12 };
+  const scorePos: HudPos = hud.scorePos ?? { x: 82, y: 12 };
+  const bannerPos: HudPos = hud.bannerPos ?? { x: 42, y: 12 };
+
+  const startDragWidget = (
+    target: DragTarget,
+    startX: number,
+    startY: number,
+    e: React.MouseEvent
+  ) => {
+    if (!isDesigning || !containerRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const rect = containerRef.current.getBoundingClientRect();
+    const originClientX = e.clientX;
+    const originClientY = e.clientY;
+    const targetKey = target.kind === 'custom' ? `custom:${target.id}` : target.kind;
+
+    let latestX = startX;
+    let latestY = startY;
+
+    const onMove = (ev: MouseEvent) => {
+      const dxPct = ((ev.clientX - originClientX) / Math.max(1, rect.width)) * 100;
+      const dyPct = ((ev.clientY - originClientY) / Math.max(1, rect.height)) * 100;
+      latestX = Math.max(0, Math.min(88, Math.round((startX + dxPct) * 2) / 2));
+      latestY = Math.max(2, Math.min(90, Math.round((startY + dyPct) * 2) / 2));
+      setDragPos({ key: targetKey, x: latestX, y: latestY });
+    };
+
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      setDragPos(null);
+
+      if (!onUpdateHudPatch) return;
+      if (target.kind === 'hp') {
+        onUpdateHudPatch({ hpPos: { x: latestX, y: latestY } });
+      } else if (target.kind === 'score') {
+        onUpdateHudPatch({ scorePos: { x: latestX, y: latestY } });
+      } else if (target.kind === 'banner') {
+        onUpdateHudPatch({ bannerPos: { x: latestX, y: latestY } });
+      } else if (target.kind === 'custom') {
+        const nextWidgets = (hud.customWidgets ?? []).map((w) =>
+          w.id === target.id ? { ...w, x: latestX, y: latestY } : w
+        );
+        onUpdateHudPatch({ customWidgets: nextWidgets });
+      }
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const resolvePos = (key: string, fallback: HudPos): HudPos => {
+    if (dragPos && dragPos.key === key) return { x: dragPos.x, y: dragPos.y };
+    return fallback;
+  };
+
+  const effHpPos = resolvePos('hp', hpPos);
+  const effScorePos = resolvePos('score', scorePos);
+  const effBannerPos = resolvePos('banner', bannerPos);
 
   const hpPct =
     hud.hpMax > 0 ? Math.max(0, Math.min(100, (hud.hpCurrent / hud.hpMax) * 100)) : 0;
 
   return (
-    <div className="absolute inset-0 pointer-events-none flex flex-col justify-between p-3 z-20">
+    <div
+      ref={containerRef}
+      className="absolute inset-0 pointer-events-none z-20 overflow-hidden"
+    >
+      {/* Visual HUD Designer Grid Guide */}
+      {isDesigning && (
+        <div
+          className="absolute inset-0 pointer-events-none z-10"
+          style={{
+            backgroundImage:
+              'linear-gradient(to right, rgba(92,214,237,0.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(92,214,237,0.12) 1px, transparent 1px)',
+            backgroundSize: '10% 10%',
+          }}
+        >
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 pointer-events-auto flex items-center gap-2 px-3 py-1 rounded-full bg-[#004e5a]/95 border border-[#5cd6ed] font-mono text-[10px] text-white shadow-lg">
+            <Move className="w-3 h-3 text-[#5cd6ed]" />
+            <span>HUD Layout Designer — Drag widgets to position</span>
+            {onExitHudEdit && (
+              <button
+                type="button"
+                onClick={onExitHudEdit}
+                className="px-1.5 py-0.5 rounded bg-[#121318] text-[#ffb692] hover:bg-[#292a2f] cursor-pointer"
+              >
+                Done
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Scene Transition Fade Veil */}
       <div
         className={`absolute inset-0 bg-[#07080d] transition-opacity duration-300 pointer-events-none z-30 ${
@@ -81,11 +191,21 @@ export function HudCanvasOverlay({
         }`}
       />
 
-      {/* Top HUD Row: HP Bar + Scene/Toast + Score & Save/Load */}
-      {showHud ? (
-        <div className="flex items-start justify-between gap-3 mt-9 relative z-20">
-          {hud.showHpBar ? (
-            <div className="bg-[#121318]/90 backdrop-blur border border-[#2f3035] rounded-md px-2.5 py-1.5 min-w-[185px] shadow-lg">
+      {/* Positioned HUD Widgets */}
+      {showHud && (
+        <>
+          {hud.showHpBar && (
+            <div
+              onMouseDown={(e) =>
+                startDragWidget({ kind: 'hp' }, effHpPos.x, effHpPos.y, e)
+              }
+              style={{ left: `${effHpPos.x}%`, top: `${effHpPos.y}%` }}
+              className={`absolute z-20 bg-[#121318]/90 backdrop-blur border rounded-md px-2.5 py-1.5 min-w-[185px] shadow-lg ${
+                isDesigning
+                  ? 'border-[#5cd6ed] border-dashed cursor-grab active:cursor-grabbing pointer-events-auto'
+                  : 'border-[#2f3035]'
+              }`}
+            >
               <div className="flex items-center justify-between text-[10px] font-mono mb-1">
                 <span className="flex items-center gap-1 font-bold text-[#e3e2e8]">
                   <Heart className="w-3 h-3 text-[#f87171] fill-[#f87171]" />
@@ -105,61 +225,110 @@ export function HudCanvasOverlay({
                   }}
                 />
               </div>
+              {isDesigning && (
+                <div className="mt-1 font-mono text-[9px] text-[#5cd6ed]">
+                  HP ({effHpPos.x}%, {effHpPos.y}%)
+                </div>
+              )}
             </div>
-          ) : (
-            <div />
           )}
 
-          <div className="flex flex-col items-center gap-1">
-            {hud.bannerText && (
-              <div className="px-3 py-1 rounded bg-[#3d2d25]/90 border border-[#e07a42] font-headline text-xs font-semibold text-[#ffb692] shadow-lg">
-                {hud.bannerText}
-              </div>
-            )}
-            {statusToast && (
-              <div className="px-3 py-1 rounded bg-[#004e5a]/95 border border-[#5cd6ed] font-mono text-[11px] font-semibold text-white shadow-lg">
-                {statusToast}
-              </div>
-            )}
-          </div>
+          {(hud.bannerText || isDesigning) && (
+            <div
+              onMouseDown={(e) =>
+                startDragWidget({ kind: 'banner' }, effBannerPos.x, effBannerPos.y, e)
+              }
+              style={{ left: `${effBannerPos.x}%`, top: `${effBannerPos.y}%` }}
+              className={`absolute z-20 px-3 py-1 rounded bg-[#3d2d25]/90 border font-headline text-xs font-semibold text-[#ffb692] shadow-lg ${
+                isDesigning
+                  ? 'border-[#5cd6ed] border-dashed cursor-grab active:cursor-grabbing pointer-events-auto'
+                  : 'border-[#e07a42]'
+              }`}
+            >
+              {hud.bannerText || 'Banner Slot'}
+            </div>
+          )}
 
-          <div className="flex items-center gap-1.5">
-            {playActive && onSaveSlot && onLoadSlot && (
-              <div className="flex items-center gap-1 pointer-events-auto">
-                <button
-                  type="button"
-                  onClick={onSaveSlot}
-                  title="Quick Save Slot 1 (F5)"
-                  className="flex items-center gap-1 px-2 py-1 rounded bg-[#121318]/90 hover:bg-[#292a2f] border border-[#2f3035] font-mono text-[10px] text-[#b4b3bc] hover:text-[#e3e2e8] cursor-pointer"
-                >
-                  <Save className="w-3 h-3 text-[#5cd6ed]" />
-                  <span>F5</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onLoadSlot}
-                  title="Quick Load Slot 1 (F9)"
-                  className="flex items-center gap-1 px-2 py-1 rounded bg-[#121318]/90 hover:bg-[#292a2f] border border-[#2f3035] font-mono text-[10px] text-[#b4b3bc] hover:text-[#e3e2e8] cursor-pointer"
-                >
-                  <FolderOpen className="w-3 h-3 text-[#ffb692]" />
-                  <span>F9</span>
-                </button>
+          {hud.showScore && (
+            <div
+              onMouseDown={(e) =>
+                startDragWidget({ kind: 'score' }, effScorePos.x, effScorePos.y, e)
+              }
+              style={{ left: `${effScorePos.x}%`, top: `${effScorePos.y}%` }}
+              className={`absolute z-20 bg-[#121318]/90 backdrop-blur border rounded-md px-3 py-1.5 flex items-center gap-2 shadow-lg ${
+                isDesigning
+                  ? 'border-[#5cd6ed] border-dashed cursor-grab active:cursor-grabbing pointer-events-auto'
+                  : 'border-[#2f3035]'
+              }`}
+            >
+              <Flame className="w-3.5 h-3.5 text-[#e07a42]" />
+              <div className="font-mono text-xs tabular-nums whitespace-nowrap">
+                <span className="text-[#76767d] mr-1.5">{hud.scoreLabel}</span>
+                <span className="text-[#ffb692] font-bold">{hud.scoreValue}</span>
               </div>
-            )}
+            </div>
+          )}
 
-            {hud.showScore && (
-              <div className="bg-[#121318]/90 backdrop-blur border border-[#2f3035] rounded-md px-3 py-1.5 flex items-center gap-2 shadow-lg">
-                <Flame className="w-3.5 h-3.5 text-[#e07a42]" />
-                <div className="font-mono text-xs tabular-nums">
-                  <span className="text-[#76767d] mr-1.5">{hud.scoreLabel}</span>
-                  <span className="text-[#ffb692] font-bold">{hud.scoreValue}</span>
-                </div>
+          {/* Custom User-Designed HUD Text Widgets */}
+          {(hud.customWidgets ?? []).map((w) => {
+            const p = resolvePos(`custom:${w.id}`, { x: w.x, y: w.y });
+            return (
+              <div
+                key={w.id}
+                onMouseDown={(e) =>
+                  startDragWidget({ kind: 'custom', id: w.id }, p.x, p.y, e)
+                }
+                style={{
+                  left: `${p.x}%`,
+                  top: `${p.y}%`,
+                  color: w.color || '#e3e2e8',
+                  backgroundColor: w.bgColor || 'rgba(18,19,24,0.88)',
+                }}
+                className={`absolute z-20 px-2.5 py-1 rounded border font-mono text-xs shadow-lg whitespace-nowrap ${
+                  isDesigning
+                    ? 'border-[#5cd6ed] border-dashed cursor-grab active:cursor-grabbing pointer-events-auto'
+                    : 'border-[#2f3035]'
+                }`}
+              >
+                {w.text}
               </div>
-            )}
-          </div>
+            );
+          })}
+        </>
+      )}
+
+      {/* Play Mode Quick Save / Load Pills & Status Toast */}
+      {playActive && (
+        <div className="absolute top-12 right-3 z-20 flex flex-col items-end gap-1.5">
+          {onSaveSlot && onLoadSlot && (
+            <div className="flex items-center gap-1 pointer-events-auto">
+              <button
+                type="button"
+                onClick={onSaveSlot}
+                title="Quick Save Slot 1 (F5)"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-[#121318]/90 hover:bg-[#292a2f] border border-[#2f3035] font-mono text-[10px] text-[#b4b3bc] hover:text-[#e3e2e8] cursor-pointer"
+              >
+                <Save className="w-3 h-3 text-[#5cd6ed]" />
+                <span>F5</span>
+              </button>
+              <button
+                type="button"
+                onClick={onLoadSlot}
+                title="Quick Load Slot 1 (F9)"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-[#121318]/90 hover:bg-[#292a2f] border border-[#2f3035] font-mono text-[10px] text-[#b4b3bc] hover:text-[#e3e2e8] cursor-pointer"
+              >
+                <FolderOpen className="w-3 h-3 text-[#ffb692]" />
+                <span>F9</span>
+              </button>
+            </div>
+          )}
+
+          {statusToast && (
+            <div className="px-3 py-1 rounded bg-[#004e5a]/95 border border-[#5cd6ed] font-mono text-[11px] font-semibold text-white shadow-lg">
+              {statusToast}
+            </div>
+          )}
         </div>
-      ) : (
-        <div />
       )}
 
       {/* Game Over / Victory Full-Screen Overlay */}
@@ -240,7 +409,7 @@ export function HudCanvasOverlay({
       )}
 
       {/* Bottom Area: Warning / Interact Prompt / Dialogue Box */}
-      <div className="flex flex-col items-center gap-2 mb-7 relative z-20">
+      <div className="absolute bottom-9 inset-x-3 flex flex-col items-center gap-2 z-20">
         {playActive && !hasCharacterController && (
           <div className="px-3 py-1 rounded bg-[#3d2022]/95 border border-[#f87171] text-[11px] font-mono text-[#fca5a5]">
             No CharacterController in scene — select your sprite and click &quot;Make Playable Character&quot;

@@ -253,13 +253,13 @@ export class Sprite25DInstance {
     }
   }
 
-  tick(dtSeconds: number, allowPlayback: boolean): void {
+  tick(dtSeconds: number, allowPlayback: boolean): number | null {
     if (
       !allowPlayback ||
       !this.component.playing ||
       this.asset?.kind !== 'spritesheet'
     ) {
-      return;
+      return null;
     }
 
     const { metadata } = this.asset;
@@ -268,8 +268,9 @@ export class Sprite25DInstance {
       if (this.frameIndex !== range.from) {
         this.frameIndex = range.from;
         this.applyCurrentFrameUv();
+        return this.frameIndex;
       }
-      return;
+      return null;
     }
 
     const speed = Math.max(0.05, this.component.playbackSpeed || 1);
@@ -284,9 +285,19 @@ export class Sprite25DInstance {
       if (nextFrame > range.to) {
         nextFrame = this.component.loop ? range.from : range.to;
       }
-      this.frameIndex = nextFrame;
-      this.applyCurrentFrameUv();
+      if (nextFrame !== this.frameIndex) {
+        this.frameIndex = nextFrame;
+        this.applyCurrentFrameUv();
+        return this.frameIndex;
+      }
     }
+    return null;
+  }
+
+  getEventsForFrame(frameIndex: number) {
+    return (this.component.animationEvents ?? []).filter(
+      (ev) => ev.frameIndex === frameIndex
+    );
   }
 
   updateBillboard(camera: THREE.Camera): void {

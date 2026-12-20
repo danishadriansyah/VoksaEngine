@@ -157,6 +157,23 @@ export interface EntityNode {
   components: EntityComponent[];
 }
 
+export interface PostProcessingConfig {
+  enabled: boolean;
+  bloomEnabled: boolean;
+  bloomStrength: number;
+  bloomThreshold: number;
+  bloomRadius: number;
+  tiltShiftEnabled: boolean;
+  tiltShiftFocus: number;
+  tiltShiftAmount: number;
+  vignetteEnabled: boolean;
+  vignetteIntensity: number;
+  pixelateEnabled: boolean;
+  pixelSize: number;
+  saturation: number;
+  contrast: number;
+}
+
 export interface Scene {
   id: string;
   name: string;
@@ -168,8 +185,25 @@ export interface Scene {
   fogColor?: string;
   fogNear?: number;
   fogFar?: number;
+  postProcessing?: PostProcessingConfig;
   rootIds: string[];
   entities: Record<string, EntityNode>;
+}
+
+export interface HudPos {
+  /** Percentage from left (0..92) */
+  x: number;
+  /** Percentage from top (0..92) */
+  y: number;
+}
+
+export interface HudCustomWidget {
+  id: string;
+  text: string;
+  color: string;
+  bgColor: string;
+  x: number;
+  y: number;
 }
 
 export interface HudConfig {
@@ -179,11 +213,15 @@ export interface HudConfig {
   hpCurrent: number;
   hpMax: number;
   hpColor: string;
+  hpPos?: HudPos;
   showScore: boolean;
   scoreLabel: string;
   scoreValue: number;
+  scorePos?: HudPos;
   showControlsHint: boolean;
   bannerText: string;
+  bannerPos?: HudPos;
+  customWidgets?: HudCustomWidget[];
 }
 
 export interface AudioMixerSettings {

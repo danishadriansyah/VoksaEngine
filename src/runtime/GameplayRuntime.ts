@@ -17,6 +17,7 @@ import type {
   ProjectileComponent,
   RigidBodyComponent,
   ScriptComponent,
+  SpriteAnimationEvent,
   SpriteRendererComponent,
   VisualEventRule,
 } from '../types/components';
@@ -356,6 +357,70 @@ export class GameplayRuntime {
     this.hooks.onSceneGraphChanged?.();
     this.emitUiIfChanged(project);
     return true;
+  }
+
+  triggerAnimationEvent(
+    project: VoksaProject,
+    entityId: string,
+    event: SpriteAnimationEvent
+  ): void {
+    const scene = getActiveScene(project);
+    const entity = scene.entities[entityId];
+    if (!entity || !entity.visible) return;
+
+    switch (event.action) {
+      case 'PLAY_SFX':
+        this.hooks.onPlayRetroSfx?.(
+          (event.value.trim() || 'dialogue') as RetroSfxName
+        );
+        break;
+      case 'SPAWN_PARTICLE':
+        this.hooks.onSpawnParticleBurst?.(
+          entity.id,
+          10,
+          (event.value.trim() || 'dust') as ParticlePreset
+        );
+        break;
+      case 'MELEE_HITBOX': {
+        const sim = this.getSimState(entity.id);
+        const ctrl = entity.components.find(
+          (c): c is CharacterControllerComponent =>
+            c.type === 'CharacterController'
+        );
+        const dmg = Math.max(1, parseFloat(event.value) || ctrl?.attackDamage || 20);
+        const dirX = sim.facingDir === 'left' ? -1 : 1;
+        const range = ctrl?.attackRange ?? 1.45;
+        const [ax, ay, az] = entity.transform.position;
+        const hitBox = {
+          entityId: entity.id,
+          minX: dirX > 0 ? ax : ax - range,
+          maxX: dirX > 0 ? ax + range : ax,
+          minY: ay - 0.1,
+          maxY: ay + 1.35,
+          minZ: az - 0.8,
+          maxZ: az + 0.8,
+          isTrigger: true,
+          source: 'collider' as const,
+        };
+        for (const target of Object.values(scene.entities)) {
+          if (!target.visible || target.id === entity.id) continue;
+          if (!target.components.some((c) => c.type === 'Health' && c.enabled)) {
+            continue;
+          }
+          if (aabbIntersects(hitBox, getCharacterAabb(scene, target))) {
+            this.applyDamage(project, target, dmg, dirX, ctrl?.attackKnockback ?? 5);
+          }
+        }
+        break;
+      }
+      case 'LOG':
+        this.hooks.onLog?.(
+          'info',
+          `AnimEvent:${entity.name}`,
+          event.value || `Frame ${event.frameIndex} event`
+        );
+        break;
+    }
   }
 
   saveGameSlot(project: VoksaProject): boolean {

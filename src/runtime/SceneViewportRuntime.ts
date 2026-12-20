@@ -25,6 +25,7 @@ import { AudioMixer, type RetroSfxName } from './AudioMixer';
 import { GameplayRuntime, type RuntimeUiSnapshot } from './GameplayRuntime';
 import { GltfAssetLoader } from './GltfAssetLoader';
 import { ParticleEmitterInstance } from './ParticleSystem';
+import { PostProcessingPipeline } from './PostProcessingPipeline';
 import type { RuntimeInputState } from './ScriptRunner';
 import { Sprite25DInstance } from './Sprite25DHelper';
 import { TextureCache } from './TextureCache';
@@ -91,6 +92,7 @@ export class SceneViewportRuntime {
   private textureCache = new TextureCache();
   private gltfLoader = new GltfAssetLoader();
   private audioMixer = new AudioMixer();
+  private postProcessing: PostProcessingPipeline;
   private gameplayRuntime: GameplayRuntime;
   private entityRecords = new Map<string, EntityRuntimeRecord>();
   private elapsedClock = 0;
@@ -177,6 +179,14 @@ export class SceneViewportRuntime {
     this.orthoCamera.lookAt(0, 1.2, 0);
 
     this.activeEditorCamera = this.perspCamera;
+
+    this.postProcessing = new PostProcessingPipeline(
+      this.renderer,
+      this.threeScene,
+      this.activeEditorCamera,
+      width,
+      height
+    );
 
     this.orbitControls = new OrbitControls(
       this.activeEditorCamera,
@@ -285,6 +295,7 @@ export class SceneViewportRuntime {
     const aspect = width / height;
 
     this.renderer.setSize(width, height);
+    this.postProcessing.resize(width, height);
     this.perspCamera.aspect = aspect;
     this.perspCamera.updateProjectionMatrix();
 
@@ -780,6 +791,7 @@ export class SceneViewportRuntime {
     }
     this.ambientLight.color.set(scene.ambientLightColor || '#8d9ec4');
     this.ambientLight.intensity = scene.ambientLightIntensity;
+    this.postProcessing.updateConfig(scene.postProcessing);
     this.audioMixer.updateSettings(project.settings.audioMixer);
 
     this.gridHelper.visible = project.settings.showGrid;
@@ -1397,9 +1409,18 @@ export class SceneViewportRuntime {
 
     const allowPlayback = simDt > 0;
     this.elapsedClock += simDt;
-    for (const rec of this.entityRecords.values()) {
+    for (const [entityId, rec] of this.entityRecords.entries()) {
       for (const sprite of rec.sprites.values()) {
-        sprite.tick(simDt, allowPlayback);
+        const enteredFrame = sprite.tick(simDt, allowPlayback);
+        if (enteredFrame !== null && runGameplay && this.currentProject) {
+          for (const ev of sprite.getEventsForFrame(enteredFrame)) {
+            this.gameplayRuntime.triggerAnimationEvent(
+              this.currentProject,
+              entityId,
+              ev
+            );
+          }
+        }
         sprite.updateBillboard(renderCamera);
       }
       if (allowPlayback) {
@@ -1427,7 +1448,11 @@ export class SceneViewportRuntime {
       }
     }
 
-    this.renderer.render(this.threeScene, renderCamera);
+    if (this.postProcessing.isEnabled()) {
+      this.postProcessing.render(renderCamera);
+    } else {
+      this.renderer.render(this.threeScene, renderCamera);
+    }
   };
 
   private disposeObject3D(obj: THREE.Object3D): void {
@@ -1471,6 +1496,7 @@ export class SceneViewportRuntime {
     this.textureCache.dispose();
     this.gltfLoader.dispose();
     this.audioMixer.dispose();
+    this.postProcessing.dispose();
     this.transformControls.dispose();
     this.orbitControls.dispose();
     this.renderer.dispose();

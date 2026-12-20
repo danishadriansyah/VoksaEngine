@@ -16,7 +16,7 @@ import type { SceneCommand, SceneCommandResult } from '../types/commands';
 import type { CameraMode, GizmoMode, VoksaProject } from '../types/project';
 import { useConsoleStore } from './useConsoleStore';
 
-export type BottomDockTab = 'assets' | 'tilemap' | 'audio' | 'console';
+export type BottomDockTab = 'assets' | 'tilemap' | 'audio' | 'library' | 'console';
 
 const MAX_UNDO_HISTORY = 80;
 let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -41,11 +41,13 @@ interface EngineStoreState {
   playState: PlayState;
   runtimeUi: RuntimeUiSnapshot | null;
   hudPreviewInEditor: boolean;
+  hudEditMode: boolean;
   stepSignal: number;
   focusSignal: number;
   resetCameraSignal: number;
   burstPreviewSignal: { entityId: string; seq: number } | null;
   toastMessage: string | null;
+  watchedSyncFiles: Array<{ assetId: string; filename: string }>;
   bottomTab: BottomDockTab;
   aiDrawerOpen: boolean;
   stats: { fps: number; entities: number; drawCalls: number };
@@ -62,12 +64,14 @@ interface EngineStoreState {
   setBottomTab: (tab: BottomDockTab) => void;
   setRuntimeUi: (ui: RuntimeUiSnapshot | null) => void;
   toggleHudPreview: () => void;
+  toggleHudEditMode: () => void;
   toggleAiDrawer: () => void;
   setStats: (stats: { fps: number; entities: number; drawCalls: number }) => void;
   triggerFocus: () => void;
   triggerResetCamera: () => void;
   triggerBurstPreview: (entityId: string) => void;
   showToast: (message: string) => void;
+  setWatchedSyncFiles: (files: Array<{ assetId: string; filename: string }>) => void;
 
   play: () => void;
   pause: () => void;
@@ -98,11 +102,13 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
   playState: 'stopped',
   runtimeUi: null,
   hudPreviewInEditor: false,
+  hudEditMode: false,
   stepSignal: 0,
   focusSignal: 0,
   resetCameraSignal: 0,
   burstPreviewSignal: null,
   toastMessage: null,
+  watchedSyncFiles: [],
   bottomTab: 'assets',
   aiDrawerOpen: false,
   stats: { fps: 60, entities: 7, drawCalls: 0 },
@@ -258,6 +264,12 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
 
   toggleHudPreview: () => set((s) => ({ hudPreviewInEditor: !s.hudPreviewInEditor })),
 
+  toggleHudEditMode: () =>
+    set((s) => ({
+      hudEditMode: !s.hudEditMode,
+      hudPreviewInEditor: !s.hudEditMode ? true : s.hudPreviewInEditor,
+    })),
+
   toggleAiDrawer: () => set((s) => ({ aiDrawerOpen: !s.aiDrawerOpen })),
 
   setStats: (stats) => set({ stats }),
@@ -283,6 +295,8 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
     }, 2400);
   },
 
+  setWatchedSyncFiles: (watchedSyncFiles) => set({ watchedSyncFiles }),
+
   play: () => {
     const state = get();
     if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
@@ -299,6 +313,7 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
       runtimeProject: cloned,
       playState: 'playing',
       runtimeUi: null,
+      hudEditMode: false,
       tileBrush: { ...s.tileBrush, active: false },
     }));
     useConsoleStore

@@ -8,6 +8,7 @@ import type {
 import {
   createDefaultComponent,
   createDefaultHud,
+  createDefaultPostProcessing,
   createDefaultSettings,
   createDefaultTransform,
   generateId,
@@ -489,6 +490,10 @@ export function createStarterProject(): VoksaProject {
         castShadow: true,
         receiveShadow: true,
         pivotY: 'bottom',
+        animationEvents: [
+          { id: `${id}_ev_step`, frameIndex: 3, action: 'SPAWN_PARTICLE', value: 'dust' },
+          { id: `${id}_ev_slash`, frameIndex: 7, action: 'SPAWN_PARTICLE', value: 'embers' },
+        ],
       }),
       createDefaultComponent('CharacterController', {
         id: `${id}_ctrl`,
@@ -660,6 +665,7 @@ export function createStarterProject(): VoksaProject {
         fogColor: '#0f1118',
         fogNear: 12,
         fogFar: 32,
+        postProcessing: createDefaultPostProcessing(),
         rootIds: [
           heroId,
           slime1Id,
@@ -1047,6 +1053,11 @@ export function createStarterProject(): VoksaProject {
         fogColor: '#110d1b',
         fogNear: 10,
         fogFar: 28,
+        postProcessing: {
+          ...createDefaultPostProcessing(),
+          bloomStrength: 0.55,
+          vignetteIntensity: 0.42,
+        },
         rootIds: [
           'ent_lv2_hero',
           'ent_lv2_slime_a',

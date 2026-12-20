@@ -47,6 +47,8 @@ export function ViewportCanvas() {
   const playState = useEngineStore((s) => s.playState);
   const runtimeUi = useEngineStore((s) => s.runtimeUi);
   const hudPreviewInEditor = useEngineStore((s) => s.hudPreviewInEditor);
+  const hudEditMode = useEngineStore((s) => s.hudEditMode);
+  const toggleHudEditMode = useEngineStore((s) => s.toggleHudEditMode);
   const stepSignal = useEngineStore((s) => s.stepSignal);
   const focusSignal = useEngineStore((s) => s.focusSignal);
   const resetCameraSignal = useEngineStore((s) => s.resetCameraSignal);
@@ -295,10 +297,11 @@ export function ViewportCanvas() {
       {/* Pure Three.js Mount Target */}
       <div ref={containerRef} className="w-full h-full" />
 
-      {/* Phase 3 & 5 In-Game HUD, Dialogue & Game Over/Victory Overlay */}
+      {/* Phase 3, 5 & 7 In-Game HUD, Visual Layout Designer & Game Over/Victory Overlay */}
       <HudCanvasOverlay
         playActive={playState !== 'stopped'}
         previewInEditor={hudPreviewInEditor}
+        hudEditMode={hudEditMode}
         editorHud={activeProject.hud ?? createDefaultHud()}
         runtimeUi={runtimeUi}
         hasCharacterController={hasCharacterController}
@@ -306,6 +309,10 @@ export function ViewportCanvas() {
           runtimeRef.current?.advanceDialogue(choiceId)
         }
         onCloseDialogue={() => runtimeRef.current?.closeDialogue()}
+        onUpdateHudPatch={(patch) =>
+          executeCommands([{ type: 'UPDATE_HUD', patch }], 'Updated HUD layout.')
+        }
+        onExitHudEdit={toggleHudEditMode}
         onRestartPlay={() => {
           useEngineStore.getState().stop();
           setTimeout(() => useEngineStore.getState().play(), 0);

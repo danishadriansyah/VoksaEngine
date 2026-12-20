@@ -1,4 +1,5 @@
 import {
+  BookmarkPlus,
   Box,
   ChevronDown,
   ChevronUp,
@@ -6,17 +7,20 @@ import {
   FolderArchive,
   Grid3X3,
   Image as ImageIcon,
+  Library,
   MessageSquare,
   Minus,
   Paintbrush,
   Play,
   Plus,
+  Radio,
   Search,
   Terminal,
   Trash2,
   Upload,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -24,7 +28,14 @@ import {
   generateId,
   getActiveScene,
 } from '../engine/commandDispatcher';
+import {
+  deleteAssetFromSharedLibrary,
+  listSharedLibraryAssets,
+  saveAssetToSharedLibrary,
+  type SharedLibraryItem,
+} from '../engine/sharedLibrary';
 import { BUILTIN_TILE_PALETTE, parseTileKey } from '../engine/tilePalette';
+import { voksaLiveSync } from '../engine/voksaLiveSync';
 import { importAssetFiles } from '../engine/voksaPixelImporter';
 import { AudioMixer, type RetroSfxName } from '../runtime/AudioMixer';
 import { useConsoleStore } from '../store/useConsoleStore';
@@ -38,11 +49,19 @@ export function BottomDock() {
   const selectedAssetId = useEngineStore((s) => s.selectedAssetId);
   const bottomTab = useEngineStore((s) => s.bottomTab);
   const tileBrush = useEngineStore((s) => s.tileBrush);
+  const watchedSyncFiles = useEngineStore((s) => s.watchedSyncFiles);
   const setBottomTab = useEngineStore((s) => s.setBottomTab);
   const setTileBrush = useEngineStore((s) => s.setTileBrush);
   const selectEntity = useEngineStore((s) => s.selectEntity);
   const selectAsset = useEngineStore((s) => s.selectAsset);
+  const showToast = useEngineStore((s) => s.showToast);
   const executeCommands = useEngineStore((s) => s.executeCommands);
+
+  const [libraryItems, setLibraryItems] = useState<SharedLibraryItem[]>([]);
+
+  useEffect(() => {
+    void listSharedLibraryAssets().then(setLibraryItems);
+  }, [bottomTab]);
 
   const previewMixer = useMemo(() => new AudioMixer(), []);
   useEffect(() => {
@@ -228,6 +247,22 @@ export function BottomDock() {
 
           <button
             type="button"
+            onClick={() => setBottomTab('library')}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-t text-[11px] font-medium transition-colors cursor-pointer ${
+              bottomTab === 'library'
+                ? 'bg-[#1a1b20] text-[#ffb692] border-t-2 border-[#e07a42]'
+                : 'text-[#b4b3bc] hover:text-[#e3e2e8]'
+            }`}
+          >
+            <Library className="w-3.5 h-3.5" />
+            <span>Shared Library</span>
+            <span className="font-mono text-[10px] text-[#76767d]">
+              ({libraryItems.length})
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setBottomTab('console')}
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded-t text-[11px] font-medium transition-colors cursor-pointer ${
               bottomTab === 'console'
@@ -292,6 +327,16 @@ export function BottomDock() {
             >
               <MessageSquare className="w-3 h-3" />
               <span>+ Dialogue</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void voksaLiveSync.pickAndWatchVoksaZip()}
+              title="Watch a Voksa Pixel _engine.zip on disk for automatic live hot-reload"
+              className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-[#004e5a]/70 hover:bg-[#5cd6ed] text-[#5cd6ed] hover:text-[#1a0a00] border border-[#5cd6ed]/60 transition-colors cursor-pointer"
+            >
+              <Radio className="w-3 h-3" />
+              <span>Live Watch .zip</span>
             </button>
 
             <button
@@ -376,6 +421,31 @@ export function BottomDock() {
             void handleImportFiles(files);
           }}
         >
+          <div className="space-y-2">
+            {watchedSyncFiles.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 bg-[#004e5a]/25 border border-[#5cd6ed]/40 rounded px-2 py-1 text-[10px] font-mono">
+                <span className="text-[#5cd6ed] font-bold flex items-center gap-1">
+                  <Radio className="w-3 h-3 animate-pulse" />
+                  LIVE HOT-RELOAD:
+                </span>
+                {watchedSyncFiles.map((w) => (
+                  <span
+                    key={w.assetId}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#121318] border border-[#2f3035] text-[#e3e2e8]"
+                  >
+                    <span>{w.filename}</span>
+                    <button
+                      type="button"
+                      onClick={() => voksaLiveSync.unwatchAsset(w.assetId)}
+                      className="text-[#76767d] hover:text-[#f87171] cursor-pointer"
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
           <div className="flex flex-wrap gap-2">
             {filteredAssets.map((asset) => (
               <div
@@ -463,6 +533,20 @@ export function BottomDock() {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
+                        void saveAssetToSharedLibrary(asset).then(async () => {
+                          setLibraryItems(await listSharedLibraryAssets());
+                          showToast(`Saved "${asset.name}" to Shared Library`);
+                        });
+                      }}
+                      title="Save to Cross-Project Shared Library"
+                      className="p-0.5 rounded bg-[#1e1f24] text-[#5cd6ed] hover:bg-[#004e5a] cursor-pointer"
+                    >
+                      <BookmarkPlus className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
                         executeCommands(
                           [{ type: 'DELETE_ASSET', assetId: asset.id }],
                           `Removed asset "${asset.name}".`
@@ -500,6 +584,7 @@ export function BottomDock() {
                 Drop Voksa Pixel .zip, .png+.json, or .glb
               </span>
             </button>
+          </div>
           </div>
         </div>
       )}
@@ -842,6 +927,65 @@ export function BottomDock() {
           </div>
         );
       })()}
+
+      {!dockCollapsed && bottomTab === 'library' && (
+        <div className="flex-1 p-2.5 overflow-y-auto bg-[#121318]/60">
+          {libraryItems.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center text-center gap-1 text-[#76767d] text-xs">
+              <Library className="w-6 h-6 text-[#5cd6ed]/60" />
+              <div>Shared Asset Library is empty.</div>
+              <div className="text-[11px]">
+                Hover any asset in the <strong>Assets</strong> tab and click the bookmark icon to reuse sprites, dialogues, or prefabs across projects.
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {libraryItems.map((item) => (
+                <div
+                  key={item.id}
+                  className="w-44 bg-[#1a1b20] border border-[#2f3035] hover:border-[#5cd6ed] rounded-md p-2 flex flex-col justify-between gap-2"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] font-medium text-[#e3e2e8] truncate">
+                      {item.asset.name}
+                    </span>
+                    <span className="font-mono text-[9px] px-1 rounded bg-[#0d0e13] text-[#ffb692] uppercase">
+                      {item.asset.kind}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        executeCommands(
+                          [{ type: 'IMPORT_ASSET', asset: item.asset }],
+                          `Imported "${item.asset.name}" from Shared Library.`
+                        );
+                        showToast(`Added "${item.asset.name}" to Project`);
+                      }}
+                      className="flex-1 py-1 rounded bg-[#3d2d25] hover:bg-[#e07a42] text-[#ffb692] hover:text-[#1a0a00] border border-[#e07a42]/60 text-[10px] font-semibold cursor-pointer"
+                    >
+                      + Add to Project
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void deleteAssetFromSharedLibrary(item.id).then(async () => {
+                          setLibraryItems(await listSharedLibraryAssets());
+                        });
+                      }}
+                      title="Remove from Shared Library"
+                      className="p-1 rounded bg-[#292a2f] hover:bg-[#3d2022] text-[#b4b3bc] hover:text-[#f87171] cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {!dockCollapsed && bottomTab === 'console' && (
         <div className="flex-1 overflow-y-auto p-2 font-mono text-[11px] space-y-1 bg-[#0d0e13]">

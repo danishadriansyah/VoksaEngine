@@ -6,6 +6,31 @@ export interface StandaloneExportOptions {
   title?: string;
   showRestartButton?: boolean;
   showControlsBar?: boolean;
+  /** Embed Three.js ESM + GLTFLoader locally inside the .zip (zero CDN, 100% offline). Defaults to true. */
+  offlineBundle?: boolean;
+  /** Include PWA manifest.webmanifest for offline/standalone web install. Defaults to true. */
+  includePwaManifest?: boolean;
+}
+
+export function generatePwaManifestJson(
+  project: VoksaProject,
+  options: StandaloneExportOptions = {}
+): string {
+  const title = (options.title?.trim() || project.name || 'Voksa Game').slice(0, 64);
+  return JSON.stringify(
+    {
+      name: title,
+      short_name: title.slice(0, 18),
+      start_url: './index.html',
+      display: 'standalone',
+      orientation: 'landscape',
+      background_color: '#0d0e13',
+      theme_color: '#e07a42',
+      description: `Standalone HTML5 game exported from Voksa Engine (${project.name}).`,
+    },
+    null,
+    2
+  );
 }
 
 function escapeHtml(raw: string): string {
@@ -33,44 +58,61 @@ export function generateStandaloneIndexHtml(
   const title = escapeHtml(options.title?.trim() || project.name || 'Voksa Game');
   const showRestart = options.showRestartButton !== false;
   const showControls = options.showControlsBar !== false;
+  const offline = options.offlineBundle !== false;
+  const includeManifest = options.includePwaManifest !== false;
+
+  const importMapJson = offline
+    ? `{
+    "imports": {
+      "three": "./vendor/three.module.js",
+      "three/addons/": "./vendor/addons/"
+    }
+  }`
+    : `{
+    "imports": {
+      "three": "https://unpkg.com/three@0.174.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.174.0/examples/jsm/"
+    }
+  }`;
 
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#e07a42" />
+  ${includeManifest ? '<link rel="manifest" href="./manifest.webmanifest" />' : ''}
   <title>${title}</title>
   <script type="importmap">
-  {
-    "imports": {
-      "three": "https://unpkg.com/three@0.174.0/build/three.module.js",
-      "three/addons/": "https://unpkg.com/three@0.174.0/examples/jsm/"
-    }
-  }
+  ${importMapJson}
   </script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #0d0e13; color: #e3e2e8; font-family: system-ui, -apple-system, sans-serif; user-select: none; }
     #stage { position: fixed; inset: 0; }
-    #hud { position: fixed; inset: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: 14px; z-index: 10; }
-    .hud-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    #stage canvas { width: 100%; height: 100%; display: block; }
+    #vignette { position: fixed; inset: 0; pointer-events: none; z-index: 6; opacity: 0; transition: opacity 200ms ease; }
+    #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+    .hud-pos { position: absolute; }
     .panel { background: rgba(18,19,24,0.88); border: 1px solid #2f3035; border-radius: 8px; padding: 8px 12px; backdrop-filter: blur(6px); }
     .hp-wrap { min-width: 190px; }
     .hp-row { display: flex; justify-content: space-between; font: 700 11px ui-monospace, monospace; margin-bottom: 5px; }
     .hp-track { height: 8px; background: #0d0e13; border: 1px solid #2f3035; border-radius: 99px; overflow: hidden; }
     .hp-fill { height: 100%; background: #4ade80; transition: width 160ms ease; }
     .score-val { font: 700 13px ui-monospace, monospace; color: #ffb692; }
-    .top-actions { display: flex; gap: 6px; pointer-events: auto; }
+    #top-controls { position: absolute; top: 12px; right: 12px; display: flex; gap: 6px; pointer-events: auto; z-index: 15; }
     .btn { background: #1e1f24; color: #e3e2e8; border: 1px solid #3f4149; border-radius: 6px; padding: 5px 10px; font: 600 11px ui-monospace, monospace; cursor: pointer; }
     .btn:hover { background: #e07a42; color: #1a0a00; border-color: #ffb692; }
-    .hud-bottom { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+    .hud-bottom { position: absolute; left: 0; right: 0; bottom: 12px; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 0 14px; }
     #prompt { display: none; padding: 6px 14px; border-radius: 99px; background: rgba(0,78,90,0.95); border: 1px solid #5cd6ed; font: 600 12px ui-monospace, monospace; color: #fff; }
     #dialogue { display: none; width: min(600px, 94vw); background: rgba(18,19,24,0.96); border: 2px solid #e07a42; border-radius: 10px; padding: 14px; pointer-events: auto; }
     #dlg-speaker { font: 700 12px system-ui, sans-serif; text-transform: uppercase; letter-spacing: 0.08em; color: #ffb692; margin-bottom: 6px; }
     #dlg-text { font-size: 13px; line-height: 1.5; min-height: 36px; color: #e3e2e8; }
     #dlg-choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
     #controls { font: 500 11px ui-monospace, monospace; color: #b4b3bc; background: rgba(18,19,24,0.8); border: 1px solid #2f3035; padding: 4px 10px; border-radius: 6px; }
-    #banner { display: none; background: rgba(61,45,37,0.92); border: 1px solid #e07a42; color: #ffb692; padding: 6px 14px; border-radius: 6px; font: 700 12px system-ui, sans-serif; }
+    #banner { display: none; background: rgba(61,45,37,0.92); border: 1px solid #e07a42; color: #ffb692; padding: 6px 14px; border-radius: 6px; font: 700 12px system-ui, sans-serif; white-space: nowrap; }
+    #custom-hud { position: absolute; inset: 0; pointer-events: none; }
+    .custom-widget { position: absolute; padding: 4px 10px; border-radius: 6px; border: 1px solid #3f4149; font: 700 11px ui-monospace, monospace; white-space: nowrap; }
     #gameover { display: none; position: fixed; inset: 0; background: rgba(10,11,16,0.84); backdrop-filter: blur(4px); z-index: 30; align-items: center; justify-content: center; pointer-events: auto; }
     #gameover-card { background: #1a1b20; border: 2px solid #e07a42; border-radius: 12px; padding: 24px; text-align: center; width: min(360px, 90vw); }
     #gameover-title { font: 800 22px system-ui, sans-serif; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 8px; }
@@ -79,6 +121,7 @@ export function generateStandaloneIndexHtml(
 </head>
 <body>
   <div id="stage"></div>
+  <div id="vignette"></div>
   <div id="gameover">
     <div id="gameover-card">
       <div id="gameover-title"></div>
@@ -87,19 +130,16 @@ export function generateStandaloneIndexHtml(
     </div>
   </div>
   <div id="hud">
-    <div class="hud-top">
-      <div id="hp-panel" class="panel hp-wrap">
-        <div class="hp-row"><span id="hp-label">HP</span><span id="hp-nums">100 / 100</span></div>
-        <div class="hp-track"><div id="hp-fill" class="hp-fill" style="width:100%"></div></div>
-      </div>
-      <div id="banner"></div>
-      <div style="display:flex;align-items:center;gap:8px;">
-        <div id="score-panel" class="panel"><span id="score-label" style="font:600 11px ui-monospace,monospace;color:#76767d;margin-right:6px;">SCORE</span><span id="score-val" class="score-val">0</span></div>
-        <div class="top-actions">
-          <button id="btn-mute" class="btn" type="button">SFX: ON</button>
-          ${showRestart ? '<button id="btn-restart" class="btn" type="button">Restart</button>' : ''}
-        </div>
-      </div>
+    <div id="hp-panel" class="panel hp-wrap hud-pos" style="left:2%;top:2.5%;">
+      <div class="hp-row"><span id="hp-label">HP</span><span id="hp-nums">100 / 100</span></div>
+      <div class="hp-track"><div id="hp-fill" class="hp-fill" style="width:100%"></div></div>
+    </div>
+    <div id="banner" class="hud-pos" style="left:50%;top:2.5%;"></div>
+    <div id="score-panel" class="panel hud-pos" style="left:78%;top:2.5%;"><span id="score-label" style="font:600 11px ui-monospace,monospace;color:#76767d;margin-right:6px;">SCORE</span><span id="score-val" class="score-val">0</span></div>
+    <div id="custom-hud"></div>
+    <div id="top-controls">
+      <button id="btn-mute" class="btn" type="button">SFX: ON</button>
+      ${showRestart ? '<button id="btn-restart" class="btn" type="button">Restart</button>' : ''}
     </div>
     <div class="hud-bottom">
       <div id="prompt"></div>
@@ -213,12 +253,30 @@ function bootGame(sourceProject) {
   const hud = project.hud || { enabled: true, showHpBar: true, hpLabel: 'HP', hpCurrent: 100, hpMax: 100, hpColor: '#4ade80', showScore: true, scoreLabel: 'SCORE', scoreValue: 0, bannerText: '' };
   project.hud = hud;
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const pp = sceneData.postProcessing;
+  const renderer = new THREE.WebGLRenderer({ antialias: !(pp && pp.enabled && pp.pixelateEnabled) });
+  renderer.setPixelRatio(pp && pp.enabled && pp.pixelateEnabled ? Math.max(0.2, 1 / Math.max(1, pp.pixelSize || 3)) : Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  if (pp && pp.enabled) {
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0 + (pp.bloomEnabled ? Math.min(0.45, (pp.bloomStrength || 0.35) * 0.28) : 0);
+    const sat = Number.isFinite(pp.saturation) ? pp.saturation : 1.05;
+    const con = Number.isFinite(pp.contrast) ? pp.contrast : 1.04;
+    renderer.domElement.style.filter = 'saturate(' + sat + ') contrast(' + con + ')';
+    if (pp.pixelateEnabled) renderer.domElement.style.imageRendering = 'pixelated';
+    const vigEl = document.getElementById('vignette');
+    if (vigEl) {
+      if (pp.vignetteEnabled && pp.vignetteIntensity > 0) {
+        vigEl.style.opacity = '1';
+        vigEl.style.background = 'radial-gradient(ellipse at center, rgba(0,0,0,0) 48%, rgba(5,6,10,' + Math.min(0.88, pp.vignetteIntensity) + ') 100%)';
+      } else {
+        vigEl.style.opacity = '0';
+      }
+    }
+  }
   stage.appendChild(renderer.domElement);
 
   const threeScene = new THREE.Scene();
@@ -352,8 +410,15 @@ function bootGame(sourceProject) {
   };
 
   const renderHud = () => {
-    document.getElementById('hp-panel').style.display = hud.enabled && hud.showHpBar ? 'block' : 'none';
-    document.getElementById('score-panel').style.display = hud.enabled && hud.showScore ? 'block' : 'none';
+    const hpPanel = document.getElementById('hp-panel');
+    const scorePanel = document.getElementById('score-panel');
+    const hpPos = hud.hpPos || { x: 2, y: 12 };
+    const scorePos = hud.scorePos || { x: 82, y: 12 };
+    const bannerPos = hud.bannerPos || { x: 42, y: 12 };
+    hpPanel.style.display = hud.enabled && hud.showHpBar ? 'block' : 'none';
+    hpPanel.style.left = hpPos.x + '%'; hpPanel.style.top = hpPos.y + '%';
+    scorePanel.style.display = hud.enabled && hud.showScore ? 'block' : 'none';
+    scorePanel.style.left = scorePos.x + '%'; scorePanel.style.top = scorePos.y + '%';
     document.getElementById('hp-label').textContent = hud.hpLabel || 'HP';
     document.getElementById('hp-nums').textContent = Math.round(hud.hpCurrent) + ' / ' + Math.round(hud.hpMax);
     document.getElementById('hp-fill').style.width = Math.max(0, Math.min(100, (hud.hpCurrent / Math.max(1, hud.hpMax)) * 100)) + '%';
@@ -362,6 +427,23 @@ function bootGame(sourceProject) {
     document.getElementById('score-val').textContent = String(hud.scoreValue || 0);
     const b = document.getElementById('banner');
     b.style.display = hud.bannerText ? 'block' : 'none'; b.textContent = hud.bannerText || '';
+    b.style.left = bannerPos.x + '%'; b.style.top = bannerPos.y + '%';
+    const customBox = document.getElementById('custom-hud');
+    if (customBox) {
+      customBox.innerHTML = '';
+      if (hud.enabled && Array.isArray(hud.customWidgets)) {
+        for (const w of hud.customWidgets) {
+          const el = document.createElement('div');
+          el.className = 'custom-widget';
+          el.textContent = w.text || '';
+          el.style.left = (w.x ?? 4) + '%';
+          el.style.top = (w.y ?? 14) + '%';
+          el.style.color = w.color || '#ffb692';
+          el.style.background = w.bgColor || 'rgba(18,19,24,0.88)';
+          customBox.appendChild(el);
+        }
+      }
+    }
     const pEl = document.getElementById('prompt');
     pEl.style.display = interactPrompt && !activeDialogue ? 'block' : 'none'; pEl.textContent = interactPrompt || '';
     const dEl = document.getElementById('dialogue');
@@ -764,7 +846,19 @@ function bootGame(sourceProject) {
           if (to > from) {
             sp.elapsed += dt * 1000 * (sp.comp.playbackSpeed || 1);
             const dur = sp.asset.metadata.frames[sp.frame]?.durationMs || 125;
-            if (sp.elapsed >= dur) { sp.elapsed %= dur; sp.frame = sp.frame + 1 > to ? from : sp.frame + 1; }
+            if (sp.elapsed >= dur) {
+              sp.elapsed %= dur;
+              const nf = sp.frame + 1 > to ? from : sp.frame + 1;
+              if (nf !== sp.frame) {
+                sp.frame = nf;
+                for (const ev of (sp.comp.animationEvents || [])) {
+                  if (ev.frameIndex === nf) {
+                    if (ev.action === 'PLAY_SFX') audio.playSfx(ev.value || 'dialogue');
+                    else if (ev.action === 'SPAWN_PARTICLE') spawnBurst(ent.id, 8);
+                  }
+                }
+              }
+            }
           }
           const fr = sp.asset.metadata.frames[sp.frame] || sp.asset.metadata.frames[0];
           const sw = sp.asset.sheetWidth || 1, sh = sp.asset.sheetHeight || 1;
@@ -816,15 +910,33 @@ export async function buildStandaloneHtml5ZipBlob(
 ): Promise<{ blob: Blob; filename: string }> {
   const zip = new JSZip();
   const projectJson = JSON.stringify(project, null, 2);
+  const offline = options.offlineBundle !== false;
+  const includeManifest = options.includePwaManifest !== false;
 
   zip.file('index.html', generateStandaloneIndexHtml(project, options));
   zip.file('runtime.js', generateStandaloneRuntimeJs());
   zip.file('game-data.json', projectJson);
   zip.file('game-data.js', `window.__VOKSA_GAME_DATA__ = ${projectJson};\n`);
+
+  if (includeManifest) {
+    zip.file('manifest.webmanifest', generatePwaManifestJson(project, options));
+  }
+
+  if (offline) {
+    const { OFFLINE_THREE_VENDOR_FILES } = await import(
+      'virtual:voksa-offline-three'
+    );
+    for (const [zipPath, source] of Object.entries(OFFLINE_THREE_VENDOR_FILES)) {
+      zip.file(zipPath, source);
+    }
+  }
+
   zip.file(
     'README.txt',
     `Voksa Engine — Standalone HTML5 Game Export
 Project: ${project.name}
+Bundle Mode: ${offline ? '100% Self-Contained Offline (Local Three.js + GLTFLoader, Zero CDN)' : 'Lightweight CDN (unpkg Three.js 0.174.0)'}
+PWA Manifest: ${includeManifest ? 'Included (manifest.webmanifest)' : 'Omitted'}
 
 Publish to itch.io:
 1. Upload this .zip file directly on itch.io.
@@ -835,7 +947,7 @@ Publish to Netlify Drop:
 1. Unzip this folder.
 2. Drag the folder onto https://app.netlify.com/drop — live instantly!
 
-Test Locally:
+Test Locally (Works 100% Offline):
 - Run \`npx serve .\` inside the unzipped folder and open the printed URL.
 `
   );
