@@ -117,6 +117,12 @@ export function createDefaultComponent(
         near: 0.1,
         far: 120,
         isMain: false,
+        followTargetId: null,
+        followOffset: [0, 3.2, 7.5],
+        followSmoothing: 7,
+        useBounds: false,
+        boundsMin: [-12, -4],
+        boundsMax: [12, 10],
         ...overrides,
       } as EntityComponent;
     case 'Tilemap':
@@ -126,6 +132,7 @@ export function createDefaultComponent(
         mode: '2d',
         cellSize: 1,
         assetId: null,
+        autoColliders: true,
         tiles: {},
         ...overrides,
       } as EntityComponent;
@@ -149,6 +156,39 @@ export function createDefaultComponent(
         lockZ: true,
         ...overrides,
       } as EntityComponent;
+    case 'CharacterController':
+      return {
+        ...base,
+        type: 'CharacterController',
+        mode: 'platformer',
+        moveSpeed: 5.5,
+        jumpForce: 9.2,
+        gravity: -22,
+        attackDurationMs: 280,
+        idleTag: 'idle',
+        walkTag: 'walk',
+        jumpTag: 'jump',
+        attackTag: 'attack',
+        autoFlipX: true,
+        ...overrides,
+      } as EntityComponent;
+    case 'EventGraph':
+      return {
+        ...base,
+        type: 'EventGraph',
+        rules: [
+          {
+            id: generateId('rule'),
+            enabled: true,
+            trigger: 'onStart',
+            triggerParam: '',
+            action: 'LOG_MESSAGE',
+            targetEntityId: 'self',
+            actionValue: 'Entity started in Play Mode!',
+          },
+        ],
+        ...overrides,
+      } as EntityComponent;
     case 'AudioSource':
       return {
         ...base,
@@ -164,7 +204,15 @@ export function createDefaultComponent(
         ...base,
         type: 'Script',
         scriptName: 'Behavior',
-        code: '// Phase 2 runtime behavior hook\nexport function onUpdate(entity, dt) {\n  // mutate entity.transform\n}\n',
+        code: `// TypeScript / JavaScript Behavior Script
+export function onStart(ctx) {
+  ctx.log(\`\${ctx.entity.name} ready!\`);
+}
+
+export function onUpdate(ctx, dt: number) {
+  // Example: gently bob Y or respond to ctx.input.isDown('KeyE')
+}
+`,
         ...overrides,
       } as EntityComponent;
   }

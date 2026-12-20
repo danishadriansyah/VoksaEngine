@@ -47,6 +47,8 @@ export function App() {
 
       if (ctrl) return;
 
+      if (state.playState !== 'stopped') return;
+
       switch (e.key.toLowerCase()) {
         case 'q':
           state.setGizmoMode('select');
@@ -60,12 +62,21 @@ export function App() {
         case 'r':
           state.setGizmoMode('scale');
           break;
+        case 'b':
+          state.setBottomTab('tilemap');
+          state.setTileBrush({ active: !state.tileBrush.active });
+          break;
+        case 'escape':
+          if (state.tileBrush.active) {
+            state.setTileBrush({ active: false });
+          }
+          break;
         case 'f':
           state.triggerFocus();
           break;
         case 'delete':
         case 'backspace':
-          if (state.selectedEntityId && state.playState === 'stopped') {
+          if (state.selectedEntityId) {
             e.preventDefault();
             state.executeCommands(
               [{ type: 'DELETE_ENTITY', entityId: state.selectedEntityId }],

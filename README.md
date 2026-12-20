@@ -46,9 +46,12 @@ Open `http://localhost:5174` (runs alongside Voksa Pixel on port `5173`).
 | `W` | Move gizmo |
 | `E` | Rotate gizmo |
 | `R` | Scale gizmo |
+| `B` | Toggle Tilemap / 3D GridMap Brush |
+| `Esc` | Exit Tilemap Brush |
 | `F` | Focus camera on selected entity |
 | `Delete` / `Backspace` | Delete selected entity |
 | `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) | Undo / Redo |
+| `WASD` / `Arrows` / `Space` / `J` | Play Mode Character Move, Jump & Attack |
 
 ---
 
@@ -57,6 +60,6 @@ Open `http://localhost:5174` (runs alongside Voksa Pixel on port `5173`).
 | Phase | Focus |
 | :--- | :--- |
 | **Phase 1** *(Done)* | Core Studio Shell, 2D/2.5D/3D Three.js Viewport, `W/E/R` Gizmos, Command Dispatcher + Undo/Redo, Voksa Pixel `.zip`/`spritesheet.json` Importer, `.glb` Loader, Isolated Play Mode |
-| **Phase 2** | Built-in 2D Tilemap & 3D GridMap Painter, Physics & Colliders, Character Controllers (Platformer / Top-Down / 3D), Camera Controller, Scripting & Visual Events |
+| **Phase 2** *(Done)* | Built-in 2D Tilemap & 3D GridMap Painter with Auto-Colliders, AABB Physics & Trigger Volumes, Character Controllers (Platformer / Top-Down / 3D + Auto Tag Binding), Camera Follow/Bounds, Visual EventGraph & TypeScript Scripting |
 | **Phase 3** | Particle/VFX System, In-Game HUD/UI Canvas, Dialogue/Quest Inspector, Audio Mixer |
 | **Phase 4** | Dual-Mode AI Scene Copilot (In-App Gemini API + Cloudflare Worker MCP Bridge) + One-Click Standalone HTML5 Game Export (`.zip`) |

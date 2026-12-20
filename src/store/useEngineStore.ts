@@ -9,7 +9,7 @@ import {
   loadProjectFromIndexedDb,
   saveProjectToIndexedDb,
 } from '../engine/projectSerializer';
-import type { PlayState } from '../runtime/SceneViewportRuntime';
+import type { PlayState, TileBrushConfig } from '../runtime/SceneViewportRuntime';
 import type { SceneCommand, SceneCommandResult } from '../types/commands';
 import type { CameraMode, GizmoMode, VoksaProject } from '../types/project';
 import { useConsoleStore } from './useConsoleStore';
@@ -33,6 +33,7 @@ interface EngineStoreState {
   future: VoksaProject[];
   selectedEntityId: string | null;
   gizmoMode: GizmoMode;
+  tileBrush: TileBrushConfig;
   playState: PlayState;
   stepSignal: number;
   focusSignal: number;
@@ -45,6 +46,7 @@ interface EngineStoreState {
   redo: () => void;
   selectEntity: (entityId: string | null) => void;
   setGizmoMode: (mode: GizmoMode) => void;
+  setTileBrush: (patch: Partial<TileBrushConfig>) => void;
   setCameraMode: (mode: CameraMode) => void;
   setBottomTab: (tab: BottomDockTab) => void;
   toggleAiDrawer: () => void;
@@ -70,6 +72,12 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
   future: [],
   selectedEntityId: 'ent_hero_sprite',
   gizmoMode: 'translate',
+  tileBrush: {
+    active: false,
+    mode: 'paint',
+    tileId: 1,
+    layer: 0,
+  },
   playState: 'stopped',
   stepSignal: 0,
   focusSignal: 0,
@@ -166,7 +174,16 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
 
   selectEntity: (entityId) => set({ selectedEntityId: entityId }),
 
-  setGizmoMode: (mode) => set({ gizmoMode: mode }),
+  setGizmoMode: (mode) =>
+    set((s) => ({
+      gizmoMode: mode,
+      tileBrush: s.tileBrush.active ? { ...s.tileBrush, active: false } : s.tileBrush,
+    })),
+
+  setTileBrush: (patch) =>
+    set((s) => ({
+      tileBrush: { ...s.tileBrush, ...patch },
+    })),
 
   setCameraMode: (mode) => {
     get().executeCommands(
@@ -192,10 +209,11 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
       return;
     }
     const cloned = cloneProject(state.project);
-    set({
+    set((s) => ({
       runtimeProject: cloned,
       playState: 'playing',
-    });
+      tileBrush: { ...s.tileBrush, active: false },
+    }));
     useConsoleStore
       .getState()
       .log('info', 'Runtime', 'Entered isolated Play Mode (editor scene snapshot locked).');

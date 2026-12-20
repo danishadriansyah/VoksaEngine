@@ -8,6 +8,8 @@ export type ComponentType =
   | 'Tilemap'
   | 'Collider'
   | 'RigidBody'
+  | 'CharacterController'
+  | 'EventGraph'
   | 'AudioSource'
   | 'Script';
 
@@ -74,6 +76,12 @@ export interface CameraComponent extends BaseComponent {
   near: number;
   far: number;
   isMain: boolean;
+  followTargetId?: string | null;
+  followOffset?: Vec3;
+  followSmoothing?: number;
+  useBounds?: boolean;
+  boundsMin?: [number, number];
+  boundsMax?: [number, number];
 }
 
 export interface TilemapComponent extends BaseComponent {
@@ -81,7 +89,8 @@ export interface TilemapComponent extends BaseComponent {
   mode: '2d' | '3d';
   cellSize: number;
   assetId: string | null;
-  /** Map of "x,y,z" -> tile index */
+  autoColliders: boolean;
+  /** Map of "x,y,z" -> tile index (1-based palette id) */
   tiles: Record<string, number>;
 }
 
@@ -99,6 +108,57 @@ export interface RigidBodyComponent extends BaseComponent {
   mass: number;
   gravityScale: number;
   lockZ: boolean;
+}
+
+export type CharacterControllerMode = 'platformer' | 'topdown' | 'thirdperson3d';
+
+export interface CharacterControllerComponent extends BaseComponent {
+  type: 'CharacterController';
+  mode: CharacterControllerMode;
+  moveSpeed: number;
+  jumpForce: number;
+  gravity: number;
+  attackDurationMs: number;
+  idleTag: string;
+  walkTag: string;
+  jumpTag: string;
+  attackTag: string;
+  autoFlipX: boolean;
+}
+
+export type EventTriggerType =
+  | 'onStart'
+  | 'onUpdate'
+  | 'onKeyPress'
+  | 'onTriggerEnter'
+  | 'onTriggerExit';
+
+export type EventActionType =
+  | 'LOG_MESSAGE'
+  | 'SET_ANIMATION_TAG'
+  | 'TELEPORT_ENTITY'
+  | 'MOVE_ENTITY'
+  | 'TOGGLE_VISIBILITY'
+  | 'SET_LIGHT_INTENSITY'
+  | 'PLAY_AUDIO'
+  | 'DESTROY_ENTITY';
+
+export interface VisualEventRule {
+  id: string;
+  enabled: boolean;
+  trigger: EventTriggerType;
+  /** Key code (e.g. KeyE, Space) or optional otherEntityId for trigger events */
+  triggerParam: string;
+  action: EventActionType;
+  /** Target entity id (empty or 'self' means current entity) */
+  targetEntityId: string;
+  /** Action payload string (message, tag name, "x,y,z", numeric value) */
+  actionValue: string;
+}
+
+export interface EventGraphComponent extends BaseComponent {
+  type: 'EventGraph';
+  rules: VisualEventRule[];
 }
 
 export interface AudioSourceComponent extends BaseComponent {
@@ -123,5 +183,7 @@ export type EntityComponent =
   | TilemapComponent
   | ColliderComponent
   | RigidBodyComponent
+  | CharacterControllerComponent
+  | EventGraphComponent
   | AudioSourceComponent
   | ScriptComponent;

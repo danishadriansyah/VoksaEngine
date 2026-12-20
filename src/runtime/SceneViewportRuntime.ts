@@ -8,7 +8,9 @@ import type {
   LightComponent,
   MeshRendererComponent,
   SpriteRendererComponent,
+  TilemapComponent,
 } from '../types/components';
+import type { TilePaintCell } from '../types/commands';
 import type {
   CameraMode,
   EntityNode,
@@ -17,15 +19,27 @@ import type {
   Vec3,
   VoksaProject,
 } from '../types/project';
+import { GameplayRuntime } from './GameplayRuntime';
 import { GltfAssetLoader } from './GltfAssetLoader';
+import type { RuntimeInputState } from './ScriptRunner';
 import { Sprite25DInstance } from './Sprite25DHelper';
 import { TextureCache } from './TextureCache';
+import { TilemapInstance } from './TilemapRenderer';
 
 export type PlayState = 'stopped' | 'playing' | 'paused';
+
+export interface TileBrushConfig {
+  active: boolean;
+  mode: 'paint' | 'erase';
+  tileId: number;
+  /** Z index in 2D Tilemap mode, or Y height layer in 3D GridMap mode */
+  layer: number;
+}
 
 export interface ViewportCallbacks {
   onSelectEntity: (entityId: string | null) => void;
   onTransformCommit: (entityId: string, transform: Transform) => void;
+  onPaintTiles?: (entityId: string, cells: TilePaintCell[]) => void;
   onStats?: (stats: { fps: number; entities: number; drawCalls: number }) => void;
   onLog?: (level: 'info' | 'warn' | 'error', message: string) => void;
 }
@@ -34,6 +48,7 @@ interface EntityRuntimeRecord {
   group: THREE.Group;
   sprites: Map<string, Sprite25DInstance>;
   meshes: Map<string, { object: THREE.Object3D; signature: string }>;
+  tilemaps: Map<string, TilemapInstance>;
   lights: Map<string, { light: THREE.Light; helper: THREE.Mesh; signature: string }>;
   cameras: Map<string, { camera: THREE.Camera; helper: THREE.Group; signature: string }>;
   colliders: Map<string, { helper: THREE.LineSegments; signature: string }>;
@@ -65,9 +80,11 @@ export class SceneViewportRuntime {
   private gridHelper: THREE.GridHelper;
   private axesHelper: THREE.AxesHelper;
   private selectionBox: THREE.BoxHelper;
+  private brushPreviewMesh: THREE.Mesh;
 
   private textureCache = new TextureCache();
   private gltfLoader = new GltfAssetLoader();
+  private gameplayRuntime: GameplayRuntime;
   private entityRecords = new Map<string, EntityRuntimeRecord>();
 
   private currentProject: VoksaProject | null = null;
@@ -76,6 +93,20 @@ export class SceneViewportRuntime {
   private gizmoMode: GizmoMode = 'translate';
   private playState: PlayState = 'stopped';
   private pendingStepCount = 0;
+
+  private tileBrush: TileBrushConfig = {
+    active: false,
+    mode: 'paint',
+    tileId: 1,
+    layer: 0,
+  };
+  private isPaintingStroke = false;
+  private strokePaintedCells = new Map<string, TilePaintCell>();
+
+  private inputState: RuntimeInputState = {
+    keysDown: new Set<string>(),
+    keysPressedThisFrame: new Set<string>(),
+  };
 
   private raycaster = new THREE.Raycaster();
   private pointerDownPos = { x: 0, y: 0 };
@@ -194,8 +225,37 @@ export class SceneViewportRuntime {
     this.selectionBox.visible = false;
     this.editorHelpersRoot.add(this.selectionBox);
 
+    this.brushPreviewMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(1.02, 1.02, 1.02),
+      new THREE.MeshBasicMaterial({
+        color: '#5cd6ed',
+        wireframe: true,
+        transparent: true,
+        opacity: 0.85,
+      })
+    );
+    this.brushPreviewMesh.visible = false;
+    this.editorHelpersRoot.add(this.brushPreviewMesh);
+
+    this.gameplayRuntime = new GameplayRuntime({
+      onLog: (level, source, message) =>
+        this.callbacks.onLog?.(level, `[${source}] ${message}`),
+      onPlayAudio: (assetId, volume, loop) => {
+        const asset = this.currentProject?.assets[assetId];
+        if (asset?.kind === 'audio' && typeof Audio !== 'undefined') {
+          const audio = new Audio(asset.dataUrl);
+          audio.volume = Math.max(0, Math.min(1, volume));
+          audio.loop = loop;
+          void audio.play().catch(() => {});
+        }
+      },
+    });
+
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.addEventListener('pointermove', this.handlePointerMove);
     this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
@@ -222,13 +282,211 @@ export class SceneViewportRuntime {
     this.orthoCamera.updateProjectionMatrix();
   }
 
+  private handleKeyDown = (e: KeyboardEvent): void => {
+    if (this.playState === 'stopped') return;
+    if (
+      e.target instanceof HTMLElement &&
+      (e.target.tagName === 'INPUT' ||
+        e.target.tagName === 'TEXTAREA' ||
+        e.target.tagName === 'SELECT')
+    ) {
+      return;
+    }
+    if (
+      e.code === 'Space' ||
+      e.code === 'ArrowUp' ||
+      e.code === 'ArrowDown' ||
+      e.code === 'ArrowLeft' ||
+      e.code === 'ArrowRight'
+    ) {
+      e.preventDefault();
+    }
+    if (!this.inputState.keysDown.has(e.code)) {
+      this.inputState.keysPressedThisFrame.add(e.code);
+    }
+    this.inputState.keysDown.add(e.code);
+  };
+
+  private handleKeyUp = (e: KeyboardEvent): void => {
+    this.inputState.keysDown.delete(e.code);
+  };
+
+  private getActiveTilemapTarget(): {
+    entity: EntityNode;
+    comp: TilemapComponent;
+  } | null {
+    if (!this.currentProject) return null;
+    const scene = getActiveScene(this.currentProject);
+    if (this.selectedEntityId) {
+      const sel = scene.entities[this.selectedEntityId];
+      const comp = sel?.components.find(
+        (c): c is TilemapComponent => c.type === 'Tilemap' && c.enabled
+      );
+      if (sel && comp) return { entity: sel, comp };
+    }
+    for (const ent of Object.values(scene.entities)) {
+      const comp = ent.components.find(
+        (c): c is TilemapComponent => c.type === 'Tilemap' && c.enabled
+      );
+      if (comp) return { entity: ent, comp };
+    }
+    return null;
+  }
+
+  private raycastTileCell(
+    clientX: number,
+    clientY: number,
+    entity: EntityNode,
+    comp: TilemapComponent
+  ): { x: number; y: number; z: number; worldCenter: Vec3 } | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(ndc, this.activeEditorCamera);
+
+    const cell = Math.max(0.1, comp.cellSize || 1);
+    const origin = entity.transform.position;
+    const layerOffset = this.tileBrush.layer * cell;
+
+    const plane =
+      comp.mode === '2d'
+        ? new THREE.Plane(new THREE.Vector3(0, 0, 1), -(origin[2] + layerOffset))
+        : new THREE.Plane(new THREE.Vector3(0, 1, 0), -(origin[1] + layerOffset));
+
+    const hit = new THREE.Vector3();
+    if (!this.raycaster.ray.intersectPlane(plane, hit)) return null;
+
+    if (comp.mode === '2d') {
+      const gx = Math.round((hit.x - origin[0]) / cell);
+      const gy = Math.round((hit.y - origin[1]) / cell);
+      const gz = Math.trunc(this.tileBrush.layer);
+      return {
+        x: gx,
+        y: gy,
+        z: gz,
+        worldCenter: [
+          origin[0] + gx * cell,
+          origin[1] + gy * cell,
+          origin[2] + gz * cell,
+        ],
+      };
+    }
+
+    const gx = Math.round((hit.x - origin[0]) / cell);
+    const gy = Math.trunc(this.tileBrush.layer);
+    const gz = Math.round((hit.z - origin[2]) / cell);
+    return {
+      x: gx,
+      y: gy,
+      z: gz,
+      worldCenter: [
+        origin[0] + gx * cell,
+        origin[1] + gy * cell,
+        origin[2] + gz * cell,
+      ],
+    };
+  }
+
+  private recordBrushCell(clientX: number, clientY: number): void {
+    const target = this.getActiveTilemapTarget();
+    if (!target) return;
+    const hit = this.raycastTileCell(clientX, clientY, target.entity, target.comp);
+    if (!hit) return;
+
+    const tileId =
+      this.tileBrush.mode === 'erase' ? null : this.tileBrush.tileId;
+    const key = `${hit.x},${hit.y},${hit.z}`;
+    this.strokePaintedCells.set(key, {
+      x: hit.x,
+      y: hit.y,
+      z: hit.z,
+      tileId,
+    });
+
+    // Live instant visual preview during drag stroke
+    const prevVal = target.comp.tiles[key];
+    if (tileId === null) {
+      if (prevVal !== undefined) delete target.comp.tiles[key];
+    } else {
+      target.comp.tiles[key] = tileId;
+    }
+    const rec = this.entityRecords.get(target.entity.id);
+    const tm = rec?.tilemaps.get(target.comp.id);
+    if (tm && this.currentProject) {
+      const asset = target.comp.assetId
+        ? this.currentProject.assets[target.comp.assetId]
+        : undefined;
+      tm.update(target.comp, asset, this.textureCache);
+    }
+  }
+
   private handlePointerDown = (e: PointerEvent): void => {
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
+
+    if (
+      this.playState === 'stopped' &&
+      this.tileBrush.active &&
+      e.button === 0 &&
+      !e.altKey
+    ) {
+      const target = this.getActiveTilemapTarget();
+      if (target) {
+        this.isPaintingStroke = true;
+        this.strokePaintedCells.clear();
+        this.orbitControls.enabled = false;
+        this.recordBrushCell(e.clientX, e.clientY);
+      }
+    }
+  };
+
+  private handlePointerMove = (e: PointerEvent): void => {
+    if (this.playState !== 'stopped' || !this.tileBrush.active) {
+      this.brushPreviewMesh.visible = false;
+      return;
+    }
+
+    const target = this.getActiveTilemapTarget();
+    if (!target) {
+      this.brushPreviewMesh.visible = false;
+      return;
+    }
+
+    const hit = this.raycastTileCell(e.clientX, e.clientY, target.entity, target.comp);
+    if (!hit) {
+      this.brushPreviewMesh.visible = false;
+      return;
+    }
+
+    const cell = Math.max(0.1, target.comp.cellSize || 1);
+    const depth = target.comp.mode === '3d' ? cell : Math.min(0.45, cell * 0.45);
+    this.brushPreviewMesh.scale.set(cell * 1.02, cell * 1.02, depth * 1.02);
+    this.brushPreviewMesh.position.set(...hit.worldCenter);
+    const mat = this.brushPreviewMesh.material as THREE.MeshBasicMaterial;
+    mat.color.set(this.tileBrush.mode === 'erase' ? '#f87171' : '#5cd6ed');
+    this.brushPreviewMesh.visible = true;
+
+    if (this.isPaintingStroke) {
+      this.recordBrushCell(e.clientX, e.clientY);
+    }
   };
 
   private handlePointerUp = (e: PointerEvent): void => {
+    if (this.isPaintingStroke) {
+      this.isPaintingStroke = false;
+      this.orbitControls.enabled = true;
+      const target = this.getActiveTilemapTarget();
+      if (target && this.strokePaintedCells.size > 0) {
+        const cells = Array.from(this.strokePaintedCells.values());
+        this.strokePaintedCells.clear();
+        this.callbacks.onPaintTiles?.(target.entity.id, cells);
+      }
+      return;
+    }
+
     if (this.playState !== 'stopped') return;
-    if (e.button !== 0 || this.isDraggingGizmo) return;
+    if (e.button !== 0 || this.isDraggingGizmo || this.tileBrush.active) return;
 
     const dx = e.clientX - this.pointerDownPos.x;
     const dy = e.clientY - this.pointerDownPos.y;
@@ -372,11 +630,36 @@ export class SceneViewportRuntime {
     this.syncGizmoAttachment();
   }
 
+  setTileBrush(config: TileBrushConfig): void {
+    this.tileBrush = config;
+    if (!config.active) {
+      this.brushPreviewMesh.visible = false;
+    }
+    this.syncGizmoAttachment();
+  }
+
   setPlayState(state: PlayState): void {
+    const prevState = this.playState;
     this.playState = state;
     const isStopped = state === 'stopped';
+
+    if (isStopped) {
+      this.gameplayRuntime.reset();
+      this.inputState.keysDown.clear();
+      this.inputState.keysPressedThisFrame.clear();
+    } else if (prevState === 'stopped') {
+      this.gameplayRuntime.reset();
+      this.inputState.keysDown.clear();
+      this.inputState.keysPressedThisFrame.clear();
+    }
+
     this.editorHelpersRoot.visible = isStopped;
-    this.transformHelper.visible = isStopped && this.gizmoMode !== 'select' && Boolean(this.selectedEntityId);
+    this.brushPreviewMesh.visible = false;
+    this.transformHelper.visible =
+      isStopped &&
+      !this.tileBrush.active &&
+      this.gizmoMode !== 'select' &&
+      Boolean(this.selectedEntityId);
 
     for (const rec of this.entityRecords.values()) {
       for (const l of rec.lights.values()) {
@@ -448,6 +731,7 @@ export class SceneViewportRuntime {
           group,
           sprites: new Map(),
           meshes: new Map(),
+          tilemaps: new Map(),
           lights: new Map(),
           cameras: new Map(),
           colliders: new Map(),
@@ -532,12 +816,21 @@ export class SceneViewportRuntime {
         rec.colliders.delete(cid);
       }
     }
+    for (const [cid, tm] of rec.tilemaps.entries()) {
+      if (!activeIds.has(cid)) {
+        rec.group.remove(tm.group);
+        tm.dispose();
+        rec.tilemaps.delete(cid);
+      }
+    }
 
     for (const comp of entity.components) {
       if (comp.type === 'SpriteRenderer') {
         this.syncSpriteComponent(entity.id, comp, rec, project);
       } else if (comp.type === 'MeshRenderer') {
         this.syncMeshComponent(entity.id, comp, rec, project);
+      } else if (comp.type === 'Tilemap') {
+        this.syncTilemapComponent(entity.id, comp, rec, project);
       } else if (comp.type === 'Light') {
         this.syncLightComponent(entity.id, comp, rec, showHelpers);
       } else if (comp.type === 'Camera') {
@@ -546,6 +839,22 @@ export class SceneViewportRuntime {
         this.syncColliderComponent(entity.id, comp, rec, showHelpers);
       }
     }
+  }
+
+  private syncTilemapComponent(
+    entityId: string,
+    comp: TilemapComponent,
+    rec: EntityRuntimeRecord,
+    project: VoksaProject
+  ): void {
+    let instance = rec.tilemaps.get(comp.id);
+    if (!instance) {
+      instance = new TilemapInstance(entityId);
+      rec.tilemaps.set(comp.id, instance);
+      rec.group.add(instance.group);
+    }
+    const asset = comp.assetId ? project.assets[comp.assetId] : undefined;
+    instance.update(comp, asset, this.textureCache);
   }
 
   private syncSpriteComponent(
@@ -833,7 +1142,7 @@ export class SceneViewportRuntime {
     this.selectionBox.setFromObject(rec.group);
     this.selectionBox.visible = true;
 
-    if (this.gizmoMode === 'select' || node.locked) {
+    if (this.gizmoMode === 'select' || node.locked || this.tileBrush.active) {
       this.transformControls.detach();
       this.transformHelper.visible = false;
     } else {
@@ -877,12 +1186,48 @@ export class SceneViewportRuntime {
     return this.activeEditorCamera;
   }
 
+  private syncLiveRuntimeMutations(): void {
+    if (!this.currentProject) return;
+    const scene = getActiveScene(this.currentProject);
+
+    for (const entity of Object.values(scene.entities)) {
+      const rec = this.entityRecords.get(entity.id);
+      if (!rec) continue;
+      rec.group.visible = entity.visible;
+      rec.group.position.set(...entity.transform.position);
+      rec.group.rotation.set(
+        entity.transform.rotation[0] * DEG2RAD,
+        entity.transform.rotation[1] * DEG2RAD,
+        entity.transform.rotation[2] * DEG2RAD
+      );
+      rec.group.scale.set(...entity.transform.scale);
+
+      for (const comp of entity.components) {
+        if (comp.type === 'SpriteRenderer') {
+          const sp = rec.sprites.get(comp.id);
+          if (sp) {
+            const asset = comp.assetId
+              ? this.currentProject.assets[comp.assetId]
+              : undefined;
+            sp.updateConfig(comp, asset, this.textureCache);
+          }
+        } else if (comp.type === 'Light') {
+          const lightEntry = rec.lights.get(comp.id);
+          if (lightEntry) {
+            lightEntry.light.intensity = comp.intensity;
+            lightEntry.light.visible = comp.enabled;
+          }
+        }
+      }
+    }
+  }
+
   private loop = (): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.loop);
 
     const now = performance.now();
-    const rawDt = Math.min(0.1, (now - this.lastFrameTime) / 1000);
+    const rawDt = Math.min(0.05, (now - this.lastFrameTime) / 1000);
     this.lastFrameTime = now;
 
     this.fpsAccum += rawDt;
@@ -902,22 +1247,31 @@ export class SceneViewportRuntime {
       this.orbitControls.update();
     }
 
-    const renderCamera =
-      this.playState === 'stopped'
-        ? this.activeEditorCamera
-        : this.getActivePlayCamera();
-
     // Determine simulation delta
     let simDt = 0;
+    let runGameplay = false;
     if (this.playState === 'playing') {
       simDt = rawDt;
+      runGameplay = true;
     } else if (this.playState === 'paused' && this.pendingStepCount > 0) {
-      simDt = 0.1; // Deterministic 100ms frame step
+      simDt = 1 / 30;
+      runGameplay = true;
       this.pendingStepCount -= 1;
     } else if (this.playState === 'stopped') {
       // Live preview of playing SpriteRenderers in editor mode
       simDt = rawDt;
     }
+
+    if (runGameplay && this.currentProject) {
+      this.gameplayRuntime.step(this.currentProject, this.inputState, simDt);
+      this.inputState.keysPressedThisFrame.clear();
+      this.syncLiveRuntimeMutations();
+    }
+
+    const renderCamera =
+      this.playState === 'stopped'
+        ? this.activeEditorCamera
+        : this.getActivePlayCamera();
 
     const allowPlayback = simDt > 0;
     for (const rec of this.entityRecords.values()) {
@@ -953,6 +1307,7 @@ export class SceneViewportRuntime {
   private disposeEntityRecord(rec: EntityRuntimeRecord): void {
     for (const sp of rec.sprites.values()) sp.dispose();
     for (const m of rec.meshes.values()) this.disposeObject3D(m.object);
+    for (const tm of rec.tilemaps.values()) tm.dispose();
     for (const l of rec.lights.values()) this.disposeObject3D(l.helper);
     for (const c of rec.cameras.values()) this.disposeObject3D(c.helper);
     for (const col of rec.colliders.values()) this.disposeObject3D(col.helper);
@@ -964,7 +1319,10 @@ export class SceneViewportRuntime {
     cancelAnimationFrame(this.rafId);
     this.resizeObserver.disconnect();
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove);
     this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
 
     for (const rec of this.entityRecords.values()) {
       this.disposeEntityRecord(rec);

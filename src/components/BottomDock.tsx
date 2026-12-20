@@ -1,8 +1,11 @@
 import {
   Box,
+  Eraser,
   FolderArchive,
   Grid3X3,
   Image as ImageIcon,
+  Minus,
+  Paintbrush,
   Plus,
   Search,
   Terminal,
@@ -12,15 +15,21 @@ import {
 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { getActiveScene } from '../engine/commandDispatcher';
+import { BUILTIN_TILE_PALETTE } from '../engine/tilePalette';
 import { importAssetFiles } from '../engine/voksaPixelImporter';
 import { useConsoleStore } from '../store/useConsoleStore';
 import { useEngineStore } from '../store/useEngineStore';
+import type { TilemapComponent } from '../types/components';
 import type { AssetRecord } from '../types/project';
 
 export function BottomDock() {
   const project = useEngineStore((s) => s.runtimeProject ?? s.project);
+  const selectedEntityId = useEngineStore((s) => s.selectedEntityId);
   const bottomTab = useEngineStore((s) => s.bottomTab);
+  const tileBrush = useEngineStore((s) => s.tileBrush);
   const setBottomTab = useEngineStore((s) => s.setBottomTab);
+  const setTileBrush = useEngineStore((s) => s.setTileBrush);
+  const selectEntity = useEngineStore((s) => s.selectEntity);
   const executeCommands = useEngineStore((s) => s.executeCommands);
 
   const logs = useConsoleStore((s) => s.logs);
@@ -327,39 +336,185 @@ export function BottomDock() {
         </div>
       )}
 
-      {bottomTab === 'tilemap' && (
-        <div className="flex-1 p-3 flex items-center justify-between gap-4 bg-[#121318]/50">
-          <div className="space-y-1">
-            <div className="font-headline text-xs font-semibold text-[#e3e2e8] flex items-center gap-1.5">
-              <Grid3X3 className="w-4 h-4 text-[#4ade80]" />
-              <span>Built-In 2D Tilemap & 3D GridMap Palette</span>
-              <span className="px-1.5 py-0.5 rounded bg-[#292a2f] font-mono text-[9px] text-[#ffb692]">
-                Phase 2 Ready
-              </span>
+      {bottomTab === 'tilemap' && (() => {
+        const activeTilemapEntity =
+          tilemapEntities.find((e) => e.id === selectedEntityId) ??
+          tilemapEntities[0] ??
+          null;
+        const activeTilemapComp = activeTilemapEntity?.components.find(
+          (c): c is TilemapComponent => c.type === 'Tilemap'
+        );
+
+        return (
+          <div className="flex-1 p-2.5 flex flex-col gap-2 bg-[#121318]/60 overflow-y-auto">
+            {/* Tilemap Controls Row */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <select
+                  value={activeTilemapEntity?.id ?? ''}
+                  onChange={(e) => {
+                    if (e.target.value) selectEntity(e.target.value);
+                  }}
+                  className="bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-[11px] text-[#e3e2e8]"
+                >
+                  {tilemapEntities.length === 0 ? (
+                    <option value="">No Tilemap in Scene</option>
+                  ) : (
+                    tilemapEntities.map((ent) => {
+                      const c = ent.components.find(
+                        (comp): comp is TilemapComponent => comp.type === 'Tilemap'
+                      );
+                      return (
+                        <option key={ent.id} value={ent.id}>
+                          {ent.name} ({c?.mode.toUpperCase()} · {Object.keys(c?.tiles ?? {}).length} cells)
+                        </option>
+                      );
+                    })
+                  )}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = executeCommands(
+                      [{ type: 'CREATE_ENTITY', name: 'Tilemap 2D', preset: 'tilemap' }],
+                      'Created 2D Tilemap node.'
+                    );
+                    if (res.createdEntityIds[0]) {
+                      selectEntity(res.createdEntityIds[0]);
+                      setTileBrush({ active: true, mode: 'paint' });
+                    }
+                  }}
+                  className="px-2 py-1 rounded bg-[#292a2f] hover:bg-[#34343a] border border-[#3f4149] text-[11px] text-[#e3e2e8] cursor-pointer"
+                >
+                  + New Tilemap
+                </button>
+              </div>
+
+              {activeTilemapEntity && activeTilemapComp && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      selectEntity(activeTilemapEntity.id);
+                      setTileBrush({
+                        active: !(tileBrush.active && tileBrush.mode === 'paint'),
+                        mode: 'paint',
+                      });
+                    }}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium border cursor-pointer ${
+                      tileBrush.active && tileBrush.mode === 'paint'
+                        ? 'bg-[#e07a42] text-[#1a0a00] border-[#ffb692]'
+                        : 'bg-[#292a2f] text-[#e3e2e8] border-[#3f4149] hover:bg-[#34343a]'
+                    }`}
+                  >
+                    <Paintbrush className="w-3 h-3" />
+                    <span>Paint (B)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      selectEntity(activeTilemapEntity.id);
+                      setTileBrush({
+                        active: !(tileBrush.active && tileBrush.mode === 'erase'),
+                        mode: 'erase',
+                      });
+                    }}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium border cursor-pointer ${
+                      tileBrush.active && tileBrush.mode === 'erase'
+                        ? 'bg-[#f87171] text-[#1a0a00] border-[#fca5a5]'
+                        : 'bg-[#292a2f] text-[#e3e2e8] border-[#3f4149] hover:bg-[#34343a]'
+                    }`}
+                  >
+                    <Eraser className="w-3 h-3" />
+                    <span>Erase</span>
+                  </button>
+
+                  <div className="flex items-center bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-0.5 gap-1 font-mono text-[10px]">
+                    <span className="text-[#76767d]">
+                      {activeTilemapComp.mode === '3d' ? 'Y-Layer' : 'Z-Layer'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTileBrush({ layer: tileBrush.layer - 1 })}
+                      className="p-0.5 hover:text-[#ffb692] cursor-pointer"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </button>
+                    <span className="w-5 text-center text-[#5cd6ed] font-bold">
+                      {tileBrush.layer}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTileBrush({ layer: tileBrush.layer + 1 })}
+                      className="p-0.5 hover:text-[#ffb692] cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  <span className="px-2 py-0.5 rounded bg-[#1e1f24] border border-[#2f3035] font-mono text-[10px] text-[#4ade80]">
+                    {activeTilemapComp.autoColliders !== false
+                      ? 'Auto-Collider ON'
+                      : 'Collider OFF'}
+                  </span>
+                </div>
+              )}
             </div>
-            <p className="text-[11px] text-[#b4b3bc] max-w-xl">
-              The `Tilemap` component and `PAINT_TILES` undoable command are already wired into the
-              scene schema. Interactive brush painting & auto-colliders unlock in Phase 2.
-            </p>
-            <div className="font-mono text-[10px] text-[#76767d]">
-              Tilemap entities in active scene: {tilemapEntities.length}
+
+            {/* Tile Palette Swatches */}
+            <div className="flex flex-wrap gap-1.5">
+              {BUILTIN_TILE_PALETTE.map((tile) => {
+                const selected = tileBrush.tileId === tile.id && tileBrush.mode === 'paint';
+                return (
+                  <button
+                    key={tile.id}
+                    type="button"
+                    onClick={() => {
+                      if (activeTilemapEntity) {
+                        selectEntity(activeTilemapEntity.id);
+                      }
+                      setTileBrush({
+                        active: true,
+                        mode: 'paint',
+                        tileId: tile.id,
+                      });
+                    }}
+                    className={`flex items-center gap-2 px-2 py-1.5 rounded border text-left transition-colors cursor-pointer ${
+                      selected && tileBrush.active
+                        ? 'bg-[#3d2d25] border-[#e07a42] text-white'
+                        : 'bg-[#1a1b20] border-[#2f3035] hover:border-[#5cd6ed] text-[#b4b3bc]'
+                    }`}
+                  >
+                    <span
+                      className="w-6 h-6 rounded-sm border border-black/50 shrink-0 relative overflow-hidden"
+                      style={{ backgroundColor: tile.baseColor }}
+                    >
+                      <span
+                        className="absolute inset-x-0 top-0 h-1.5"
+                        style={{ backgroundColor: tile.accentColor }}
+                      />
+                      <span
+                        className="absolute bottom-0.5 right-0.5 w-1.5 h-1.5 rounded-xs"
+                        style={{ backgroundColor: tile.trimColor }}
+                      />
+                    </span>
+                    <div className="leading-tight">
+                      <div className="text-[11px] font-medium text-[#e3e2e8]">
+                        {tile.name}
+                      </div>
+                      <div className="font-mono text-[9px] text-[#76767d]">
+                        ID #{tile.id}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={() =>
-              executeCommands(
-                [{ type: 'CREATE_ENTITY', name: 'Level Tilemap', preset: 'tilemap' }],
-                'Created Tilemap entity.'
-              )
-            }
-            className="px-3 py-1.5 rounded bg-[#292a2f] hover:bg-[#34343a] border border-[#3f4149] text-xs text-[#e3e2e8] shrink-0 cursor-pointer"
-          >
-            + Create Tilemap Node
-          </button>
-        </div>
-      )}
+        );
+      })()}
 
       {bottomTab === 'console' && (
         <div className="flex-1 overflow-y-auto p-2 font-mono text-[11px] space-y-1 bg-[#0d0e13]">

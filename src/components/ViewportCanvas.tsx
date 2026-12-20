@@ -37,6 +37,7 @@ export function ViewportCanvas() {
   const activeProject = useEngineStore((s) => s.runtimeProject ?? s.project);
   const selectedEntityId = useEngineStore((s) => s.selectedEntityId);
   const gizmoMode = useEngineStore((s) => s.gizmoMode);
+  const tileBrush = useEngineStore((s) => s.tileBrush);
   const playState = useEngineStore((s) => s.playState);
   const stepSignal = useEngineStore((s) => s.stepSignal);
   const focusSignal = useEngineStore((s) => s.focusSignal);
@@ -44,6 +45,7 @@ export function ViewportCanvas() {
 
   const selectEntity = useEngineStore((s) => s.selectEntity);
   const setGizmoMode = useEngineStore((s) => s.setGizmoMode);
+  const setTileBrush = useEngineStore((s) => s.setTileBrush);
   const executeCommands = useEngineStore((s) => s.executeCommands);
   const setStats = useEngineStore((s) => s.setStats);
   const triggerFocus = useEngineStore((s) => s.triggerFocus);
@@ -62,6 +64,14 @@ export function ViewportCanvas() {
           .getState()
           .executeCommands([{ type: 'UPDATE_TRANSFORM', entityId, transform }]);
       },
+      onPaintTiles: (entityId, cells) => {
+        useEngineStore
+          .getState()
+          .executeCommands(
+            [{ type: 'PAINT_TILES', entityId, cells }],
+            `Painted ${cells.length} tile(s).`
+          );
+      },
       onStats: (nextStats) => setStats(nextStats),
       onLog: (level, message) => useConsoleStore.getState().log(level, 'Viewport', message),
     });
@@ -71,6 +81,7 @@ export function ViewportCanvas() {
     runtime.syncProject(state.runtimeProject ?? state.project);
     runtime.setSelectedEntity(state.selectedEntityId);
     runtime.setGizmoMode(state.gizmoMode);
+    runtime.setTileBrush(state.tileBrush);
     runtime.setPlayState(state.playState);
 
     return () => {
@@ -90,6 +101,10 @@ export function ViewportCanvas() {
   useEffect(() => {
     runtimeRef.current?.setGizmoMode(gizmoMode);
   }, [gizmoMode]);
+
+  useEffect(() => {
+    runtimeRef.current?.setTileBrush(tileBrush);
+  }, [tileBrush]);
 
   useEffect(() => {
     runtimeRef.current?.setPlayState(playState);
@@ -349,9 +364,32 @@ export function ViewportCanvas() {
       </div>
 
       {/* Bottom-Left Controls Hint */}
-      {playState === 'stopped' && (
-        <div className="absolute bottom-2 left-2.5 px-2 py-0.5 rounded bg-[#121318]/80 border border-[#2f3035]/70 font-mono text-[10px] text-[#76767d] pointer-events-none">
-          LMB Pick · RMB/Drag Orbit · Scroll Zoom · W/E/R Gizmo · F Focus · Drop Voksa Pixel .zip / .glb
+      {playState === 'stopped' ? (
+        <div className="absolute bottom-2 left-2.5 flex items-center gap-2 pointer-events-auto">
+          {tileBrush.active ? (
+            <div className="flex items-center gap-2 px-2.5 py-1 rounded bg-[#004e5a]/90 border border-[#5cd6ed] font-mono text-[10px] text-[#e3e2e8]">
+              <span className="text-[#5cd6ed] font-bold uppercase">
+                {tileBrush.mode === 'erase' ? 'Tile Eraser' : `Tile Brush #${tileBrush.tileId}`}
+              </span>
+              <span>Layer {tileBrush.layer}</span>
+              <span>· LMB Paint · RMB Orbit</span>
+              <button
+                type="button"
+                onClick={() => setTileBrush({ active: false })}
+                className="px-1.5 py-0.5 rounded bg-[#121318] text-[#ffb692] hover:bg-[#292a2f] cursor-pointer"
+              >
+                Exit
+              </button>
+            </div>
+          ) : (
+            <div className="px-2 py-0.5 rounded bg-[#121318]/80 border border-[#2f3035]/70 font-mono text-[10px] text-[#76767d] pointer-events-none">
+              LMB Pick · RMB/Drag Orbit · Scroll Zoom · W/E/R Gizmo · F Focus · Drop Voksa Pixel .zip / .glb
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="absolute bottom-2 left-2.5 px-2.5 py-1 rounded bg-[#121318]/90 border border-[#e07a42]/60 font-mono text-[10px] text-[#ffb692] pointer-events-none">
+          WASD / Arrows Move · Space / W Jump · J Attack · Hit Stop to restore Editor Scene
         </div>
       )}
 

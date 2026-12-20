@@ -11,14 +11,14 @@ import {
 } from './commandDispatcher';
 
 /**
- * Generates a crisp procedural 32x32 6-frame Voksa Knight pixel-art spritesheet
- * formatted identically to Voksa Pixel's `_engine.zip` (`padding: 1`, `idle` + `walk` tags).
+ * Generates a crisp procedural 32x32 8-frame Voksa Knight pixel-art spritesheet
+ * formatted identically to Voksa Pixel's `_engine.zip` (`padding: 1`, `idle`/`walk`/`jump`/`attack` tags).
  */
 export function createStarterKnightSpritesheetAsset(): SpritesheetAsset {
   const tileW = 32;
   const tileH = 32;
-  const totalFrames = 6;
-  const columns = 6;
+  const totalFrames = 8;
+  const columns = 8;
   const padding = 1;
   const sheetWidth = padding + columns * (tileW + padding);
   const sheetHeight = padding + tileH + padding;
@@ -38,11 +38,13 @@ export function createStarterKnightSpritesheetAsset(): SpritesheetAsset {
       y: padding,
       w: tileW,
       h: tileH,
-      durationMs: i < 2 ? 320 : 120,
+      durationMs: i < 2 ? 320 : i < 6 ? 110 : 140,
     })),
     tags: [
       { name: 'idle', from: 0, to: 1 },
       { name: 'walk', from: 2, to: 5 },
+      { name: 'jump', from: 6, to: 6 },
+      { name: 'attack', from: 7, to: 7 },
     ],
   };
 
@@ -75,11 +77,47 @@ export function createStarterKnightSpritesheetAsset(): SpritesheetAsset {
         const fx = padding + i * (tileW + padding);
         const fy = padding;
         const isIdle = i < 2;
-        const bob = isIdle ? (i === 1 ? 1 : 0) : i % 2 === 1 ? -1 : 0;
-        const walkStep = isIdle ? 0 : i - 2; // 0..3
-        const leftLegY = walkStep === 1 ? 24 : walkStep === 3 ? 26 : 25;
-        const rightLegY = walkStep === 3 ? 24 : walkStep === 1 ? 26 : 25;
-        const capeSway = isIdle ? (i === 1 ? 1 : 0) : walkStep % 2 === 0 ? 1 : -1;
+        const isJump = i === 6;
+        const isAttack = i === 7;
+        const walkStep = i >= 2 && i <= 5 ? i - 2 : 0;
+
+        const bob = isJump
+          ? -2
+          : isAttack
+            ? 0
+            : isIdle
+              ? i === 1
+                ? 1
+                : 0
+              : i % 2 === 1
+                ? -1
+                : 0;
+
+        const leftLegY = isJump
+          ? 23
+          : walkStep === 1
+            ? 24
+            : walkStep === 3
+              ? 26
+              : 25;
+        const rightLegY = isJump
+          ? 22
+          : walkStep === 3
+            ? 24
+            : walkStep === 1
+              ? 26
+              : 25;
+        const capeSway = isJump
+          ? 2
+          : isAttack
+            ? -1
+            : isIdle
+              ? i === 1
+                ? 1
+                : 0
+              : walkStep % 2 === 0
+                ? 1
+                : -1;
 
         // Ground contact outline / boots
         drawPx(fx, fy, 10, leftLegY, 4, 6, '#14151d');
@@ -111,11 +149,21 @@ export function createStarterKnightSpritesheetAsset(): SpritesheetAsset {
         drawPx(fx, fy, 14, 10 + bob, 2, 1, '#5cd6ed');
         drawPx(fx, fy, 18, 10 + bob, 2, 1, '#5cd6ed');
 
-        // Sword on right hand
-        const swordY = 12 + bob + (walkStep === 1 ? -1 : walkStep === 3 ? 1 : 0);
-        drawPx(fx, fy, 22, swordY, 3, 9, '#14151d');
-        drawPx(fx, fy, 23, swordY + 1, 1, 7, '#dce4f5');
-        drawPx(fx, fy, 21, swordY + 7, 5, 2, '#e07a42');
+        if (isAttack) {
+          // Extended sword + glowing Forge Copper slash arc
+          drawPx(fx, fy, 21, 16, 9, 3, '#14151d');
+          drawPx(fx, fy, 22, 17, 7, 1, '#ffffff');
+          drawPx(fx, fy, 26, 10, 4, 4, '#ffb692');
+          drawPx(fx, fy, 28, 13, 3, 7, '#e07a42');
+          drawPx(fx, fy, 25, 20, 4, 4, '#ffb692');
+        } else {
+          // Upright sword on right hand
+          const swordY =
+            12 + bob + (walkStep === 1 ? -1 : walkStep === 3 ? 1 : 0);
+          drawPx(fx, fy, 22, swordY, 3, 9, '#14151d');
+          drawPx(fx, fy, 23, swordY + 1, 1, 7, '#dce4f5');
+          drawPx(fx, fy, 21, swordY + 7, 5, 2, '#e07a42');
+        }
       }
 
       imageDataUrl = canvas.toDataURL('image/png');
@@ -135,13 +183,37 @@ export function createStarterKnightSpritesheetAsset(): SpritesheetAsset {
   };
 }
 
+function buildStarterTiles(): Record<string, number> {
+  const tiles: Record<string, number> = {};
+  // Main stone floor strip from x=-7..8 at y=-1, z=0
+  for (let x = -7; x <= 8; x++) {
+    tiles[`${x},-1,0`] = x % 4 === 0 ? 4 : 1;
+  }
+  // Elevated stone & copper platforms to jump across
+  tiles['2,1,0'] = 3;
+  tiles['3,1,0'] = 3;
+  tiles['4,1,0'] = 3;
+  tiles['6,2,0'] = 6;
+  tiles['7,2,0'] = 6;
+  tiles['-4,1,0'] = 5;
+  tiles['-5,1,0'] = 5;
+  // Back wall obsidian pillars for HD-2D depth
+  tiles['-6,0,0'] = 2;
+  tiles['-6,1,0'] = 2;
+  tiles['-6,2,0'] = 7;
+  tiles['8,0,0'] = 2;
+  tiles['8,1,0'] = 2;
+  return tiles;
+}
+
 export function createStarterProject(): VoksaProject {
   const knightAsset = createStarterKnightSpritesheetAsset();
   const sceneId = 'scene_main';
 
   const heroId = 'ent_hero_sprite';
-  const floorId = 'ent_stone_floor';
-  const crateId = 'ent_copper_crate';
+  const tilemapId = 'ent_level_tilemap';
+  const backdropFloorId = 'ent_sanctum_floor';
+  const checkpointId = 'ent_arcane_checkpoint';
   const pillarId = 'ent_obsidian_pillar';
   const sunId = 'ent_sun_light';
   const cyanLampId = 'ent_cyan_lamp';
@@ -163,11 +235,12 @@ export function createStarterProject(): VoksaProject {
         cameraMode: '2.5D',
         backgroundColor: '#0f1118',
         ambientLightColor: '#8d9ec4',
-        ambientLightIntensity: 0.65,
+        ambientLightIntensity: 0.68,
         rootIds: [
           heroId,
-          floorId,
-          crateId,
+          tilemapId,
+          backdropFloorId,
+          checkpointId,
           pillarId,
           sunId,
           cyanLampId,
@@ -183,17 +256,17 @@ export function createStarterProject(): VoksaProject {
             locked: false,
             transform: createDefaultTransform({
               position: [0, 0, 0],
-              scale: [1.5, 1.5, 1.5],
+              scale: [1.35, 1.35, 1.35],
             }),
             components: [
               createDefaultComponent('SpriteRenderer', {
                 id: 'cmp_hero_sprite',
                 assetId: knightAsset.id,
-                activeTag: 'walk',
+                activeTag: 'idle',
                 playing: true,
                 loop: true,
                 playbackSpeed: 1,
-                currentFrame: 2,
+                currentFrame: 0,
                 pixelsPerUnit: 32,
                 billboard: 'y-axis',
                 lit: true,
@@ -201,54 +274,113 @@ export function createStarterProject(): VoksaProject {
                 receiveShadow: true,
                 pivotY: 'bottom',
               }),
+              createDefaultComponent('CharacterController', {
+                id: 'cmp_hero_ctrl',
+                mode: 'platformer',
+                moveSpeed: 5.5,
+                jumpForce: 9.6,
+                gravity: -23,
+                attackDurationMs: 260,
+                idleTag: 'idle',
+                walkTag: 'walk',
+                jumpTag: 'jump',
+                attackTag: 'attack',
+                autoFlipX: true,
+              }),
+              createDefaultComponent('Collider', {
+                id: 'cmp_hero_col',
+                shape: 'box',
+                size: [0.52, 0.88, 0.52],
+                offset: [0, 0.44, 0],
+                isTrigger: false,
+              }),
             ],
           },
-          [floorId]: {
-            id: floorId,
-            name: 'Sanctum Floor',
+          [tilemapId]: {
+            id: tilemapId,
+            name: 'Sanctum Tilemap',
             parentId: null,
             childIds: [],
             visible: true,
             locked: false,
             transform: createDefaultTransform({
-              position: [0, -0.15, 0],
-              scale: [14, 0.3, 10],
+              position: [0, 0, 0],
+            }),
+            components: [
+              createDefaultComponent('Tilemap', {
+                id: 'cmp_level_tilemap',
+                mode: '2d',
+                cellSize: 1,
+                assetId: null,
+                autoColliders: true,
+                tiles: buildStarterTiles(),
+              }),
+            ],
+          },
+          [backdropFloorId]: {
+            id: backdropFloorId,
+            name: 'Background Stage',
+            parentId: null,
+            childIds: [],
+            visible: true,
+            locked: false,
+            transform: createDefaultTransform({
+              position: [0, -1.65, -2.2],
+              scale: [22, 0.3, 8],
             }),
             components: [
               createDefaultComponent('MeshRenderer', {
                 id: 'cmp_floor_mesh',
                 source: 'primitive',
                 primitive: 'box',
-                color: '#252834',
-                roughness: 0.88,
-                metalness: 0.08,
+                color: '#1b1e28',
+                roughness: 0.9,
+                metalness: 0.05,
                 castShadow: false,
                 receiveShadow: true,
               }),
             ],
           },
-          [crateId]: {
-            id: crateId,
-            name: 'Forge Crate',
+          [checkpointId]: {
+            id: checkpointId,
+            name: 'Arcane Checkpoint',
             parentId: null,
             childIds: [],
             visible: true,
             locked: false,
             transform: createDefaultTransform({
-              position: [2.5, 0.5, -1.0],
-              rotation: [0, 22, 0],
-              scale: [1, 1, 1],
+              position: [6.5, 2.5, 0],
             }),
             components: [
-              createDefaultComponent('MeshRenderer', {
-                id: 'cmp_crate_mesh',
-                source: 'primitive',
-                primitive: 'box',
-                color: '#b85c2d',
-                roughness: 0.65,
-                metalness: 0.25,
-                castShadow: true,
-                receiveShadow: true,
+              createDefaultComponent('Collider', {
+                id: 'cmp_checkpoint_trig',
+                shape: 'box',
+                size: [1.4, 1.8, 1.4],
+                offset: [0, 0.9, 0],
+                isTrigger: true,
+              }),
+              createDefaultComponent('EventGraph', {
+                id: 'cmp_checkpoint_events',
+                rules: [
+                  {
+                    id: 'rule_cp_log',
+                    enabled: true,
+                    trigger: 'onTriggerEnter',
+                    triggerParam: 'Voksa Knight',
+                    action: 'LOG_MESSAGE',
+                    targetEntityId: 'self',
+                    actionValue: 'Checkpoint Reached! Arcane Forge activated!',
+                  },
+                  {
+                    id: 'rule_cp_light',
+                    enabled: true,
+                    trigger: 'onTriggerEnter',
+                    triggerParam: 'Voksa Knight',
+                    action: 'SET_LIGHT_INTENSITY',
+                    targetEntityId: cyanLampId,
+                    actionValue: '12',
+                  },
+                ],
               }),
             ],
           },
@@ -260,15 +392,15 @@ export function createStarterProject(): VoksaProject {
             visible: true,
             locked: false,
             transform: createDefaultTransform({
-              position: [-2.8, 1.4, -2.0],
-              scale: [0.9, 2.8, 0.9],
+              position: [-2.8, 1.2, -2.5],
+              scale: [1.0, 4.2, 1.0],
             }),
             components: [
               createDefaultComponent('MeshRenderer', {
                 id: 'cmp_pillar_mesh',
                 source: 'primitive',
                 primitive: 'cylinder',
-                color: '#343a4d',
+                color: '#2c3142',
                 roughness: 0.72,
                 metalness: 0.2,
                 castShadow: true,
@@ -305,7 +437,7 @@ export function createStarterProject(): VoksaProject {
             visible: true,
             locked: false,
             transform: createDefaultTransform({
-              position: [-2.2, 2.4, -1.0],
+              position: [6.5, 4.0, 0.8],
             }),
             components: [
               createDefaultComponent('Light', {
@@ -313,7 +445,7 @@ export function createStarterProject(): VoksaProject {
                 lightType: 'point',
                 color: '#5cd6ed',
                 intensity: 4.5,
-                distance: 10,
+                distance: 12,
                 castShadow: false,
               }),
             ],
@@ -326,8 +458,8 @@ export function createStarterProject(): VoksaProject {
             visible: true,
             locked: false,
             transform: createDefaultTransform({
-              position: [0, 3.2, 7.5],
-              rotation: [-19, 0, 0],
+              position: [0, 2.8, 8.6],
+              rotation: [-14, 0, 0],
             }),
             components: [
               createDefaultComponent('Camera', {
@@ -338,6 +470,12 @@ export function createStarterProject(): VoksaProject {
                 near: 0.1,
                 far: 120,
                 isMain: true,
+                followTargetId: heroId,
+                followOffset: [0, 2.6, 8.6],
+                followSmoothing: 7,
+                useBounds: true,
+                boundsMin: [-4, 1],
+                boundsMax: [6, 7],
               }),
             ],
           },

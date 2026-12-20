@@ -2,8 +2,10 @@ import {
   Box,
   Camera,
   Code2,
+  Gamepad2,
   Grid3X3,
   Image as ImageIcon,
+  Paintbrush,
   Plus,
   RotateCcw,
   Search,
@@ -12,15 +14,19 @@ import {
   Target,
   Trash2,
   Volume2,
+  Workflow,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { getActiveScene } from '../engine/commandDispatcher';
+import { generateId, getActiveScene } from '../engine/commandDispatcher';
 import { resolveTagFrameRange } from '../engine/voksaPixelImporter';
 import { useEngineStore } from '../store/useEngineStore';
 import type {
   ComponentType,
   EntityComponent,
+  EventActionType,
+  EventTriggerType,
   SpriteRendererComponent,
+  VisualEventRule,
 } from '../types/components';
 import type { SpritesheetAsset, Vec3 } from '../types/project';
 
@@ -32,12 +38,14 @@ const ADDABLE_COMPONENTS: Array<{
   { type: 'SpriteRenderer', label: 'Sprite Renderer (2D/2.5D)', phase: 'P1' },
   { type: 'MeshRenderer', label: 'Mesh Renderer (Primitive / GLB)', phase: 'P1' },
   { type: 'Light', label: 'Light (Directional / Point)', phase: 'P1' },
-  { type: 'Camera', label: 'Camera (Ortho / Perspective)', phase: 'P1' },
-  { type: 'Tilemap', label: 'Tilemap / GridMap', phase: 'P2' },
-  { type: 'Collider', label: 'Collider (Box / Capsule / Sphere)', phase: 'P2' },
+  { type: 'Camera', label: 'Camera (Follow & Bounds)', phase: 'P2' },
+  { type: 'Tilemap', label: 'Tilemap / 3D GridMap', phase: 'P2' },
+  { type: 'CharacterController', label: 'Character Controller (WASD/Jump/Atk)', phase: 'P2' },
+  { type: 'Collider', label: 'Collider (Solid / Trigger)', phase: 'P2' },
   { type: 'RigidBody', label: 'RigidBody Physics', phase: 'P2' },
+  { type: 'EventGraph', label: 'Visual Events (Trigger -> Action)', phase: 'P2' },
+  { type: 'Script', label: 'TypeScript / JS Script', phase: 'P2' },
   { type: 'AudioSource', label: 'Audio Source', phase: 'P3' },
-  { type: 'Script', label: 'Script / Behavior', phase: 'P2' },
 ];
 
 function SpriteLivePreview({
@@ -204,6 +212,10 @@ function componentIcon(type: ComponentType) {
     case 'Collider':
     case 'RigidBody':
       return <Target className="w-3.5 h-3.5 text-[#4ade80]" />;
+    case 'CharacterController':
+      return <Gamepad2 className="w-3.5 h-3.5 text-[#e07a42]" />;
+    case 'EventGraph':
+      return <Workflow className="w-3.5 h-3.5 text-[#5cd6ed]" />;
     case 'AudioSource':
       return <Volume2 className="w-3.5 h-3.5 text-[#5cd6ed]" />;
     case 'Script':
@@ -213,6 +225,8 @@ function componentIcon(type: ComponentType) {
 
 export function InspectorPanel() {
   const project = useEngineStore((s) => s.runtimeProject ?? s.project);
+  const setBottomTab = useEngineStore((s) => s.setBottomTab);
+  const setTileBrush = useEngineStore((s) => s.setTileBrush);
   const selectedEntityId = useEngineStore((s) => s.selectedEntityId);
   const executeCommands = useEngineStore((s) => s.executeCommands);
 
@@ -787,7 +801,13 @@ export function InspectorPanel() {
           </div>
         );
 
-      case 'Camera':
+      case 'Camera': {
+        const sceneEntities = Object.values(scene.entities).filter(
+          (e) => e.id !== entity.id
+        );
+        const followOffset = comp.followOffset ?? [0, 2.6, 8.6];
+        const boundsMin = comp.boundsMin ?? [-12, -4];
+        const boundsMax = comp.boundsMax ?? [12, 10];
         return (
           <div className="space-y-2.5">
             <div className="grid grid-cols-2 gap-2">
@@ -824,6 +844,7 @@ export function InspectorPanel() {
                 />
               </label>
             </div>
+
             <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] cursor-pointer">
               <input
                 type="checkbox"
@@ -835,8 +856,129 @@ export function InspectorPanel() {
               />
               <span>Main Play-Mode Camera</span>
             </label>
+
+            <div className="border-t border-[#2f3035] pt-2 space-y-2">
+              <label className="block space-y-1">
+                <span className="text-[11px] text-[#b4b3bc]">Follow Target</span>
+                <select
+                  value={comp.followTargetId ?? ''}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      followTargetId: e.target.value || null,
+                    })
+                  }
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+                >
+                  <option value="">(None — Static Camera)</option>
+                  {sceneEntities.map((ent) => (
+                    <option key={ent.id} value={ent.id}>
+                      {ent.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {comp.followTargetId && (
+                <>
+                  <Vec3Row
+                    label="Offset"
+                    value={followOffset}
+                    step={0.5}
+                    onChange={(next) =>
+                      patchComponent(comp.id, { followOffset: next })
+                    }
+                  />
+
+                  <div className="grid grid-cols-2 gap-2 items-center">
+                    <label className="space-y-1">
+                      <span className="text-[10px] text-[#b4b3bc]">Smoothing</span>
+                      <input
+                        type="number"
+                        step={0.5}
+                        min={0.5}
+                        value={comp.followSmoothing ?? 7}
+                        onChange={(e) =>
+                          patchComponent(comp.id, {
+                            followSmoothing: Math.max(0.5, parseFloat(e.target.value) || 7),
+                          })
+                        }
+                        className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                      />
+                    </label>
+
+                    <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] pt-4 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(comp.useBounds)}
+                        onChange={(e) =>
+                          patchComponent(comp.id, { useBounds: e.target.checked })
+                        }
+                        className="accent-[#e07a42]"
+                      />
+                      <span>Clamp Bounds</span>
+                    </label>
+                  </div>
+
+                  {comp.useBounds && (
+                    <div className="grid grid-cols-2 gap-1.5 font-mono text-[10px]">
+                      <label className="space-y-0.5">
+                        <span className="text-[#76767d]">Min X / Y</span>
+                        <div className="flex gap-1">
+                          <input
+                            type="number"
+                            value={boundsMin[0]}
+                            onChange={(e) =>
+                              patchComponent(comp.id, {
+                                boundsMin: [parseFloat(e.target.value) || 0, boundsMin[1]],
+                              })
+                            }
+                            className="w-1/2 h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1"
+                          />
+                          <input
+                            type="number"
+                            value={boundsMin[1]}
+                            onChange={(e) =>
+                              patchComponent(comp.id, {
+                                boundsMin: [boundsMin[0], parseFloat(e.target.value) || 0],
+                              })
+                            }
+                            className="w-1/2 h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1"
+                          />
+                        </div>
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[#76767d]">Max X / Y</span>
+                        <div className="flex gap-1">
+                          <input
+                            type="number"
+                            value={boundsMax[0]}
+                            onChange={(e) =>
+                              patchComponent(comp.id, {
+                                boundsMax: [parseFloat(e.target.value) || 0, boundsMax[1]],
+                              })
+                            }
+                            className="w-1/2 h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1"
+                          />
+                          <input
+                            type="number"
+                            value={boundsMax[1]}
+                            onChange={(e) =>
+                              patchComponent(comp.id, {
+                                boundsMax: [boundsMax[0], parseFloat(e.target.value) || 0],
+                              })
+                            }
+                            className="w-1/2 h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1"
+                          />
+                        </div>
+                      </label>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         );
+      }
 
       case 'Collider':
         return (
@@ -865,45 +1007,377 @@ export function InspectorPanel() {
           </div>
         );
 
-      case 'Tilemap':
+      case 'Tilemap': {
+        const sheetAssets = assetList.filter((a) => a.kind === 'spritesheet');
         return (
-          <div className="space-y-1.5 text-[11px] text-[#b4b3bc]">
-            <div className="flex justify-between font-mono">
-              <span>Painted Cells:</span>
-              <span className="text-[#5cd6ed]">{Object.keys(comp.tiles).length}</span>
+          <div className="space-y-2.5 text-xs">
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-[11px] text-[#b4b3bc]">Grid Mode</span>
+                <select
+                  value={comp.mode}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { mode: e.target.value })
+                  }
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+                >
+                  <option value="2d">2D Tilemap (XY)</option>
+                  <option value="3d">3D GridMap (XZ+Y)</option>
+                </select>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[11px] text-[#b4b3bc]">Cell Size</span>
+                <input
+                  type="number"
+                  step={0.25}
+                  min={0.25}
+                  value={comp.cellSize}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      cellSize: Math.max(0.25, parseFloat(e.target.value) || 1),
+                    })
+                  }
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 font-mono text-xs"
+                />
+              </label>
             </div>
-            <div className="text-[10px] text-[#76767d]">
-              Interactive Tilemap / 3D GridMap Brush activates in Phase 2 (schema & PAINT_TILES command ready).
+
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#b4b3bc]">Tileset Source</span>
+              <select
+                value={comp.assetId ?? ''}
+                onChange={(e) =>
+                  patchComponent(comp.id, { assetId: e.target.value || null })
+                }
+                className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+              >
+                <option value="">Built-In Forge Pixel Tileset (8)</option>
+                {sheetAssets.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} ({a.metadata.frames.length} tiles)
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="flex items-center justify-between">
+              <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={comp.autoColliders !== false}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { autoColliders: e.target.checked })
+                  }
+                  className="accent-[#e07a42]"
+                />
+                <span>Auto-Generate Colliders</span>
+              </label>
+              <span className="font-mono text-[10px] text-[#5cd6ed]">
+                {Object.keys(comp.tiles).length} cells
+              </span>
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setBottomTab('tilemap');
+                setTileBrush({ active: true, mode: 'paint' });
+              }}
+              className="w-full py-1.5 rounded bg-[#3d2d25] hover:bg-[#e07a42] text-[#ffb692] hover:text-[#1a0a00] border border-[#e07a42]/60 text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Paintbrush className="w-3.5 h-3.5" />
+              <span>Open Tilemap Painter</span>
+            </button>
+          </div>
+        );
+      }
+
+      case 'CharacterController':
+        return (
+          <div className="space-y-2.5 text-xs">
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#b4b3bc]">Control Scheme</span>
+              <select
+                value={comp.mode}
+                onChange={(e) =>
+                  patchComponent(comp.id, { mode: e.target.value })
+                }
+                className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+              >
+                <option value="platformer">2D / 2.5D Platformer (A/D + Space + J)</option>
+                <option value="topdown">Top-Down 8-Dir (WASD + J)</option>
+                <option value="thirdperson3d">3D XZ + Jump (WASD + Space + J)</option>
+              </select>
+            </label>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              <label className="space-y-1">
+                <span className="text-[10px] text-[#b4b3bc]">Speed</span>
+                <input
+                  type="number"
+                  step={0.5}
+                  value={comp.moveSpeed}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      moveSpeed: Math.max(0.5, parseFloat(e.target.value) || 5),
+                    })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-[#b4b3bc]">Jump</span>
+                <input
+                  type="number"
+                  step={0.5}
+                  value={comp.jumpForce}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      jumpForce: Math.max(0, parseFloat(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-[#b4b3bc]">Gravity</span>
+                <input
+                  type="number"
+                  step={1}
+                  value={comp.gravity}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      gravity: parseFloat(e.target.value) || -22,
+                    })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  ['idleTag', 'Idle Tag'],
+                  ['walkTag', 'Walk Tag'],
+                  ['jumpTag', 'Jump Tag'],
+                  ['attackTag', 'Attack Tag'],
+                ] as const
+              ).map(([field, label]) => (
+                <label key={field} className="space-y-0.5">
+                  <span className="text-[10px] text-[#76767d]">{label}</span>
+                  <input
+                    value={comp[field]}
+                    onChange={(e) =>
+                      patchComponent(comp.id, { [field]: e.target.value })
+                    }
+                    className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px] text-[#5cd6ed]"
+                  />
+                </label>
+              ))}
+            </div>
+
+            <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={comp.autoFlipX}
+                onChange={(e) =>
+                  patchComponent(comp.id, { autoFlipX: e.target.checked })
+                }
+                className="accent-[#e07a42]"
+              />
+              <span>Auto-Flip Sprite on Left/Right</span>
+            </label>
           </div>
         );
 
+      case 'EventGraph': {
+        const updateRule = (ruleId: string, patch: Partial<VisualEventRule>) => {
+          const nextRules = comp.rules.map((r) =>
+            r.id === ruleId ? { ...r, ...patch } : r
+          );
+          patchComponent(comp.id, { rules: nextRules });
+        };
+
+        const addRule = () => {
+          const nextRule: VisualEventRule = {
+            id: generateId('rule'),
+            enabled: true,
+            trigger: 'onTriggerEnter',
+            triggerParam: '',
+            action: 'LOG_MESSAGE',
+            targetEntityId: 'self',
+            actionValue: 'Triggered!',
+          };
+          patchComponent(comp.id, { rules: [...comp.rules, nextRule] });
+        };
+
+        const removeRule = (ruleId: string) => {
+          patchComponent(comp.id, {
+            rules: comp.rules.filter((r) => r.id !== ruleId),
+          });
+        };
+
+        const allEntities = Object.values(scene.entities);
+
+        return (
+          <div className="space-y-2 text-[11px]">
+            {comp.rules.map((rule, idx) => (
+              <div
+                key={rule.id}
+                className="bg-[#0d0e13] border border-[#2f3035] rounded p-2 space-y-1.5"
+              >
+                <div className="flex items-center justify-between">
+                  <label className="flex items-center gap-1.5 font-mono text-[10px] text-[#5cd6ed]">
+                    <input
+                      type="checkbox"
+                      checked={rule.enabled}
+                      onChange={(e) =>
+                        updateRule(rule.id, { enabled: e.target.checked })
+                      }
+                      className="accent-[#e07a42]"
+                    />
+                    <span>RULE #{idx + 1}</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => removeRule(rule.id)}
+                    className="p-0.5 text-[#76767d] hover:text-[#f87171] cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    value={rule.trigger}
+                    onChange={(e) =>
+                      updateRule(rule.id, {
+                        trigger: e.target.value as EventTriggerType,
+                      })
+                    }
+                    className="bg-[#1a1b20] border border-[#2f3035] rounded px-1.5 py-1 text-[10px]"
+                  >
+                    <option value="onStart">On Start</option>
+                    <option value="onUpdate">On Update</option>
+                    <option value="onKeyPress">On Key Press</option>
+                    <option value="onTriggerEnter">On Trigger Enter</option>
+                    <option value="onTriggerExit">On Trigger Exit</option>
+                  </select>
+
+                  <input
+                    value={rule.triggerParam}
+                    onChange={(e) =>
+                      updateRule(rule.id, { triggerParam: e.target.value })
+                    }
+                    placeholder={
+                      rule.trigger === 'onKeyPress'
+                        ? 'KeyE / Space'
+                        : 'Filter entity (optional)'
+                    }
+                    className="bg-[#1a1b20] border border-[#2f3035] rounded px-1.5 py-1 font-mono text-[10px]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    value={rule.action}
+                    onChange={(e) =>
+                      updateRule(rule.id, {
+                        action: e.target.value as EventActionType,
+                      })
+                    }
+                    className="bg-[#1a1b20] border border-[#2f3035] rounded px-1.5 py-1 text-[10px] text-[#ffb692]"
+                  >
+                    <option value="LOG_MESSAGE">Log Message</option>
+                    <option value="SET_ANIMATION_TAG">Set Anim Tag</option>
+                    <option value="TELEPORT_ENTITY">Teleport (x,y,z)</option>
+                    <option value="MOVE_ENTITY">Move Delta (x,y,z)</option>
+                    <option value="TOGGLE_VISIBILITY">Toggle Visible</option>
+                    <option value="SET_LIGHT_INTENSITY">Set Light Power</option>
+                    <option value="PLAY_AUDIO">Play Audio</option>
+                    <option value="DESTROY_ENTITY">Hide / Destroy</option>
+                  </select>
+
+                  <select
+                    value={rule.targetEntityId}
+                    onChange={(e) =>
+                      updateRule(rule.id, { targetEntityId: e.target.value })
+                    }
+                    className="bg-[#1a1b20] border border-[#2f3035] rounded px-1.5 py-1 text-[10px]"
+                  >
+                    <option value="self">Target: Self</option>
+                    {allEntities.map((ent) => (
+                      <option key={ent.id} value={ent.id}>
+                        {ent.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <input
+                  value={rule.actionValue}
+                  onChange={(e) =>
+                    updateRule(rule.id, { actionValue: e.target.value })
+                  }
+                  placeholder="Value (message, tag, 0,2,0, or number)"
+                  className="w-full bg-[#1a1b20] border border-[#2f3035] rounded px-1.5 py-1 font-mono text-[10px] text-[#e3e2e8]"
+                />
+              </div>
+            ))}
+
+            <button
+              type="button"
+              onClick={addRule}
+              className="w-full py-1 rounded bg-[#292a2f] hover:bg-[#34343a] border border-[#3f4149] text-[11px] text-[#e3e2e8] flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3 h-3 text-[#5cd6ed]" />
+              <span>Add Event Rule</span>
+            </button>
+          </div>
+        );
+      }
+
       case 'RigidBody':
         return (
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <label className="space-y-1">
-              <span className="text-[11px] text-[#b4b3bc]">Body Type</span>
-              <select
-                value={comp.bodyType}
-                onChange={(e) => patchComponent(comp.id, { bodyType: e.target.value })}
-                className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
-              >
-                <option value="dynamic">Dynamic</option>
-                <option value="kinematic">Kinematic</option>
-                <option value="static">Static</option>
-              </select>
-            </label>
-            <label className="space-y-1">
-              <span className="text-[11px] text-[#b4b3bc]">Gravity Scale</span>
+          <div className="space-y-2 text-xs">
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-[11px] text-[#b4b3bc]">Body Type</span>
+                <select
+                  value={comp.bodyType}
+                  onChange={(e) => patchComponent(comp.id, { bodyType: e.target.value })}
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+                >
+                  <option value="dynamic">Dynamic</option>
+                  <option value="kinematic">Kinematic</option>
+                  <option value="static">Static</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] text-[#b4b3bc]">Gravity Scale</span>
+                <input
+                  type="number"
+                  step={0.1}
+                  value={comp.gravityScale}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { gravityScale: parseFloat(e.target.value) || 0 })
+                  }
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 font-mono text-xs"
+                />
+              </label>
+            </div>
+            <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] cursor-pointer">
               <input
-                type="number"
-                step={0.1}
-                value={comp.gravityScale}
+                type="checkbox"
+                checked={comp.lockZ}
                 onChange={(e) =>
-                  patchComponent(comp.id, { gravityScale: parseFloat(e.target.value) || 0 })
+                  patchComponent(comp.id, { lockZ: e.target.checked })
                 }
-                className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 font-mono text-xs"
+                className="accent-[#e07a42]"
               />
+              <span>Lock Z-Axis (2D / 2.5D)</span>
             </label>
           </div>
         );
