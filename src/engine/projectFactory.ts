@@ -1,10 +1,12 @@
 import type {
+  DialogueAsset,
   SpritesheetAsset,
   VoksaProject,
   VoksaSpritesheetMetadata,
 } from '../types/project';
 import {
   createDefaultComponent,
+  createDefaultHud,
   createDefaultSettings,
   createDefaultTransform,
   generateId,
@@ -208,11 +210,61 @@ function buildStarterTiles(): Record<string, number> {
 
 export function createStarterProject(): VoksaProject {
   const knightAsset = createStarterKnightSpritesheetAsset();
+  const elderDialogue: DialogueAsset = {
+    id: 'asset_dlg_elder',
+    name: 'Sanctum Elder Dialogue',
+    kind: 'dialogue',
+    importedAt: Date.now(),
+    startNodeId: 'dlg_start',
+    nodes: [
+      {
+        id: 'dlg_start',
+        speaker: 'Sanctum Elder',
+        text: 'Welcome, Forge Knight! Jump across the copper platforms to ignite the Arcane Checkpoint ahead.',
+        nextNodeId: 'dlg_choice',
+      },
+      {
+        id: 'dlg_choice',
+        speaker: 'Sanctum Elder',
+        text: 'Before you go, choose a blessing from the Forge:',
+        nextNodeId: null,
+        choices: [
+          {
+            id: 'ch_ember',
+            label: 'Claim +50 Ember Score',
+            nextNodeId: 'dlg_ember',
+            scoreDelta: 50,
+          },
+          {
+            id: 'ch_heal',
+            label: 'Restore +15 HP',
+            nextNodeId: 'dlg_heal',
+            hpDelta: 15,
+          },
+        ],
+      },
+      {
+        id: 'dlg_ember',
+        speaker: 'Sanctum Elder',
+        text: 'The Forge burns bright within you! Strike with [J] and leap with [Space].',
+        nextNodeId: null,
+      },
+      {
+        id: 'dlg_heal',
+        speaker: 'Sanctum Elder',
+        text: 'Your armor is mended. Good luck on the sanctum platforms!',
+        nextNodeId: null,
+      },
+    ],
+  };
+
   const sceneId = 'scene_main';
 
   const heroId = 'ent_hero_sprite';
   const tilemapId = 'ent_level_tilemap';
   const backdropFloorId = 'ent_sanctum_floor';
+  const brazierId = 'ent_forge_brazier';
+  const elderNpcId = 'ent_elder_shrine';
   const checkpointId = 'ent_arcane_checkpoint';
   const pillarId = 'ent_obsidian_pillar';
   const sunId = 'ent_sun_light';
@@ -226,8 +278,16 @@ export function createStarterProject(): VoksaProject {
     activeSceneId: sceneId,
     assets: {
       [knightAsset.id]: knightAsset,
+      [elderDialogue.id]: elderDialogue,
     },
     settings: createDefaultSettings(),
+    hud: {
+      ...createDefaultHud(),
+      hpCurrent: 85,
+      hpMax: 100,
+      scoreLabel: 'EMBER',
+      scoreValue: 0,
+    },
     scenes: [
       {
         id: sceneId,
@@ -236,10 +296,16 @@ export function createStarterProject(): VoksaProject {
         backgroundColor: '#0f1118',
         ambientLightColor: '#8d9ec4',
         ambientLightIntensity: 0.68,
+        fogEnabled: true,
+        fogColor: '#0f1118',
+        fogNear: 12,
+        fogFar: 32,
         rootIds: [
           heroId,
           tilemapId,
           backdropFloorId,
+          brazierId,
+          elderNpcId,
           checkpointId,
           pillarId,
           sunId,
@@ -294,6 +360,22 @@ export function createStarterProject(): VoksaProject {
                 offset: [0, 0.44, 0],
                 isTrigger: false,
               }),
+              createDefaultComponent('ParticleEmitter', {
+                id: 'cmp_hero_vfx',
+                preset: 'dust',
+                playing: false,
+                loop: false,
+                emitRate: 0,
+                burstCount: 12,
+                lifetime: 0.45,
+                speed: 2.2,
+                spread: 1.6,
+                gravity: -2.0,
+                startSize: 0.14,
+                endSize: 0.02,
+                startColor: '#ffb692',
+                endColor: '#e07a42',
+              }),
             ],
           },
           [tilemapId]: {
@@ -341,6 +423,99 @@ export function createStarterProject(): VoksaProject {
               }),
             ],
           },
+          [brazierId]: {
+            id: brazierId,
+            name: 'Forge Brazier VFX',
+            parentId: null,
+            childIds: [],
+            visible: true,
+            locked: false,
+            transform: createDefaultTransform({
+              position: [2.8, 1.6, -0.6],
+            }),
+            components: [
+              createDefaultComponent('ParticleEmitter', {
+                id: 'cmp_brazier_embers',
+                preset: 'embers',
+                playing: true,
+                loop: true,
+                emitRate: 16,
+                burstCount: 16,
+                lifetime: 1.1,
+                speed: 1.7,
+                spread: 0.75,
+                gravity: 1.1,
+                startSize: 0.14,
+                endSize: 0.02,
+                startColor: '#ffb692',
+                endColor: '#e07a42',
+              }),
+              createDefaultComponent('Light', {
+                id: 'cmp_brazier_light',
+                lightType: 'point',
+                color: '#ff9b54',
+                intensity: 4.0,
+                distance: 9,
+                castShadow: false,
+                flicker: true,
+                flickerSpeed: 8,
+                flickerAmount: 0.25,
+              }),
+            ],
+          },
+          [elderNpcId]: {
+            id: elderNpcId,
+            name: 'Elder Shrine (NPC)',
+            parentId: null,
+            childIds: [],
+            visible: true,
+            locked: false,
+            transform: createDefaultTransform({
+              position: [-2.4, 0, -0.2],
+            }),
+            components: [
+              createDefaultComponent('MeshRenderer', {
+                id: 'cmp_elder_mesh',
+                source: 'primitive',
+                primitive: 'cylinder',
+                color: '#255a69',
+                roughness: 0.45,
+                metalness: 0.35,
+                castShadow: true,
+                receiveShadow: true,
+              }),
+              createDefaultComponent('Collider', {
+                id: 'cmp_elder_trig',
+                shape: 'box',
+                size: [2.2, 2.0, 2.0],
+                offset: [0, 0.5, 0],
+                isTrigger: true,
+              }),
+              createDefaultComponent('DialogueTrigger', {
+                id: 'cmp_elder_dlg',
+                dialogueAssetId: elderDialogue.id,
+                interactKey: 'KeyE',
+                autoTriggerOnEnter: false,
+                promptText: 'Press [E] to Speak with Sanctum Elder',
+              }),
+              createDefaultComponent('ParticleEmitter', {
+                id: 'cmp_elder_vfx',
+                preset: 'arcane',
+                playing: true,
+                loop: true,
+                emitRate: 10,
+                burstCount: 12,
+                lifetime: 1.4,
+                speed: 1.1,
+                spread: 1.2,
+                gravity: 0.4,
+                startSize: 0.11,
+                endSize: 0.02,
+                startColor: '#5cd6ed',
+                endColor: '#818cf8',
+              }),
+            ],
+          },
           [checkpointId]: {
             id: checkpointId,
             name: 'Arcane Checkpoint',
@@ -359,6 +534,22 @@ export function createStarterProject(): VoksaProject {
                 offset: [0, 0.9, 0],
                 isTrigger: true,
               }),
+              createDefaultComponent('ParticleEmitter', {
+                id: 'cmp_cp_burst',
+                preset: 'explosion',
+                playing: false,
+                loop: false,
+                emitRate: 0,
+                burstCount: 36,
+                lifetime: 0.75,
+                speed: 5.0,
+                spread: 3.0,
+                gravity: -6.5,
+                startSize: 0.2,
+                endSize: 0.02,
+                startColor: '#5cd6ed',
+                endColor: '#ffb692',
+              }),
               createDefaultComponent('EventGraph', {
                 id: 'cmp_checkpoint_events',
                 rules: [
@@ -369,7 +560,7 @@ export function createStarterProject(): VoksaProject {
                     triggerParam: 'Voksa Knight',
                     action: 'LOG_MESSAGE',
                     targetEntityId: 'self',
-                    actionValue: 'Checkpoint Reached! Arcane Forge activated!',
+                    actionValue: 'Checkpoint Reached! +100 Ember & Arcane Burst!',
                   },
                   {
                     id: 'rule_cp_light',
@@ -379,6 +570,33 @@ export function createStarterProject(): VoksaProject {
                     action: 'SET_LIGHT_INTENSITY',
                     targetEntityId: cyanLampId,
                     actionValue: '12',
+                  },
+                  {
+                    id: 'rule_cp_score',
+                    enabled: true,
+                    trigger: 'onTriggerEnter',
+                    triggerParam: 'Voksa Knight',
+                    action: 'ADD_SCORE',
+                    targetEntityId: 'self',
+                    actionValue: '100',
+                  },
+                  {
+                    id: 'rule_cp_vfx',
+                    enabled: true,
+                    trigger: 'onTriggerEnter',
+                    triggerParam: 'Voksa Knight',
+                    action: 'SPAWN_PARTICLE_BURST',
+                    targetEntityId: 'self',
+                    actionValue: 'explosion',
+                  },
+                  {
+                    id: 'rule_cp_sfx',
+                    enabled: true,
+                    trigger: 'onTriggerEnter',
+                    triggerParam: 'Voksa Knight',
+                    action: 'PLAY_SFX',
+                    targetEntityId: 'self',
+                    actionValue: 'checkpoint',
                   },
                 ],
               }),
@@ -447,6 +665,9 @@ export function createStarterProject(): VoksaProject {
                 intensity: 4.5,
                 distance: 12,
                 castShadow: false,
+                flicker: true,
+                flickerSpeed: 4,
+                flickerAmount: 0.15,
               }),
             ],
           },

@@ -3,6 +3,7 @@ import type {
   AssetRecord,
   CameraMode,
   EntityPreset,
+  HudConfig,
   ProjectSettings,
   Transform,
   VoksaProject,
@@ -77,6 +78,11 @@ export type SceneCommand =
       asset: AssetRecord;
     }
   | {
+      type: 'UPDATE_ASSET';
+      assetId: string;
+      patch: Record<string, unknown>;
+    }
+  | {
       type: 'DELETE_ASSET';
       assetId: string;
     }
@@ -99,7 +105,15 @@ export type SceneCommand =
         backgroundColor?: string;
         ambientLightColor?: string;
         ambientLightIntensity?: number;
+        fogEnabled?: boolean;
+        fogColor?: string;
+        fogNear?: number;
+        fogFar?: number;
       };
+    }
+  | {
+      type: 'UPDATE_HUD';
+      patch: Partial<HudConfig>;
     }
   | {
       type: 'UPDATE_PROJECT_SETTINGS';

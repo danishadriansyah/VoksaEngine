@@ -10,12 +10,13 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { getActiveScene } from '../engine/commandDispatcher';
+import { createDefaultHud, getActiveScene } from '../engine/commandDispatcher';
 import { importAssetFiles } from '../engine/voksaPixelImporter';
 import { SceneViewportRuntime } from '../runtime/SceneViewportRuntime';
 import { useConsoleStore } from '../store/useConsoleStore';
 import { useEngineStore } from '../store/useEngineStore';
 import type { GizmoMode, Vec3 } from '../types/project';
+import { HudCanvasOverlay } from './HudCanvasOverlay';
 
 const GIZMO_TOOLS: Array<{
   mode: GizmoMode;
@@ -39,6 +40,8 @@ export function ViewportCanvas() {
   const gizmoMode = useEngineStore((s) => s.gizmoMode);
   const tileBrush = useEngineStore((s) => s.tileBrush);
   const playState = useEngineStore((s) => s.playState);
+  const runtimeUi = useEngineStore((s) => s.runtimeUi);
+  const hudPreviewInEditor = useEngineStore((s) => s.hudPreviewInEditor);
   const stepSignal = useEngineStore((s) => s.stepSignal);
   const focusSignal = useEngineStore((s) => s.focusSignal);
   const stats = useEngineStore((s) => s.stats);
@@ -46,12 +49,20 @@ export function ViewportCanvas() {
   const selectEntity = useEngineStore((s) => s.selectEntity);
   const setGizmoMode = useEngineStore((s) => s.setGizmoMode);
   const setTileBrush = useEngineStore((s) => s.setTileBrush);
+  const setRuntimeUi = useEngineStore((s) => s.setRuntimeUi);
   const executeCommands = useEngineStore((s) => s.executeCommands);
   const setStats = useEngineStore((s) => s.setStats);
   const triggerFocus = useEngineStore((s) => s.triggerFocus);
   const log = useConsoleStore((s) => s.log);
 
   const activeScene = getActiveScene(activeProject);
+  const hasCharacterController = Object.values(activeScene.entities).some(
+    (ent) =>
+      ent.visible &&
+      ent.components.some(
+        (c) => c.type === 'CharacterController' && c.enabled
+      )
+  );
 
   useEffect(() => {
     const el = containerRef.current;
@@ -72,6 +83,7 @@ export function ViewportCanvas() {
             `Painted ${cells.length} tile(s).`
           );
       },
+      onRuntimeUiChange: (ui) => setRuntimeUi(ui),
       onStats: (nextStats) => setStats(nextStats),
       onLog: (level, message) => useConsoleStore.getState().log(level, 'Viewport', message),
     });
@@ -239,6 +251,19 @@ export function ViewportCanvas() {
       {/* Pure Three.js Mount Target */}
       <div ref={containerRef} className="w-full h-full" />
 
+      {/* Phase 3 In-Game HUD & Dialogue Overlay */}
+      <HudCanvasOverlay
+        playActive={playState !== 'stopped'}
+        previewInEditor={hudPreviewInEditor}
+        editorHud={activeProject.hud ?? createDefaultHud()}
+        runtimeUi={runtimeUi}
+        hasCharacterController={hasCharacterController}
+        onAdvanceDialogue={(choiceId) =>
+          runtimeRef.current?.advanceDialogue(choiceId)
+        }
+        onCloseDialogue={() => runtimeRef.current?.closeDialogue()}
+      />
+
       {/* Top-Left Floating Gizmo & Grid Toolbar */}
       {playState === 'stopped' && (
         <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 pointer-events-auto">
@@ -389,7 +414,7 @@ export function ViewportCanvas() {
         </div>
       ) : (
         <div className="absolute bottom-2 left-2.5 px-2.5 py-1 rounded bg-[#121318]/90 border border-[#e07a42]/60 font-mono text-[10px] text-[#ffb692] pointer-events-none">
-          WASD / Arrows Move · Space / W Jump · J Attack · Hit Stop to restore Editor Scene
+          WASD / Arrows Move · Space / W Jump · J Attack · E Talk to NPC · Stop restores Editor Scene
         </div>
       )}
 

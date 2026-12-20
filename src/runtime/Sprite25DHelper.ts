@@ -21,9 +21,14 @@ export class Sprite25DInstance {
   private elapsedMs = 0;
   private textureVersion = 0;
   private lastAssetSignature = '';
+  private lastActiveTag = '';
+  private lastGeomSignature = '';
+  private lastLit = true;
 
   constructor(component: SpriteRendererComponent, entityId: string) {
     this.component = component;
+    this.lastActiveTag = component.activeTag;
+    this.lastLit = component.lit;
     const geom = new THREE.PlaneGeometry(1, 1);
     const mat = this.createMaterial(component, null);
     this.mesh = new THREE.Mesh(geom, mat);
@@ -39,7 +44,6 @@ export class Sprite25DInstance {
     asset: AssetRecord | undefined,
     textureCache: TextureCache
   ): void {
-    const prev = this.component;
     this.component = component;
 
     const validAsset =
@@ -48,13 +52,14 @@ export class Sprite25DInstance {
         : null;
     this.asset = validAsset;
 
-    if (prev.activeTag !== component.activeTag) {
+    if (this.lastActiveTag !== component.activeTag) {
+      this.lastActiveTag = component.activeTag;
       if (validAsset?.kind === 'spritesheet') {
         const range = resolveTagFrameRange(validAsset.metadata, component.activeTag);
         this.frameIndex = range.from;
         this.elapsedMs = 0;
       }
-    } else if (!component.playing && prev.currentFrame !== component.currentFrame) {
+    } else if (!component.playing) {
       this.frameIndex = Math.max(0, component.currentFrame);
     }
 
@@ -64,8 +69,10 @@ export class Sprite25DInstance {
 
     if (assetSig !== this.lastAssetSignature) {
       this.lastAssetSignature = assetSig;
+      this.lastLit = component.lit;
       this.loadAssetTexture(validAsset, textureCache);
-    } else if (prev.lit !== component.lit) {
+    } else if (this.lastLit !== component.lit) {
+      this.lastLit = component.lit;
       this.rebuildMaterial();
     } else {
       this.syncMaterialProps();
@@ -202,6 +209,10 @@ export class Sprite25DInstance {
     h: number,
     pivotY: 'bottom' | 'center'
   ): void {
+    const geomSig = `${w.toFixed(4)}:${h.toFixed(4)}:${pivotY}`;
+    if (geomSig === this.lastGeomSignature) return;
+    this.lastGeomSignature = geomSig;
+
     this.mesh.geometry.dispose();
     const geom = new THREE.PlaneGeometry(w, h);
     if (pivotY === 'bottom') {

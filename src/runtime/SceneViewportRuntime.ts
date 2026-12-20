@@ -7,6 +7,8 @@ import type {
   ColliderComponent,
   LightComponent,
   MeshRendererComponent,
+  ParticleEmitterComponent,
+  ParticlePreset,
   SpriteRendererComponent,
   TilemapComponent,
 } from '../types/components';
@@ -19,8 +21,10 @@ import type {
   Vec3,
   VoksaProject,
 } from '../types/project';
-import { GameplayRuntime } from './GameplayRuntime';
+import { AudioMixer, type RetroSfxName } from './AudioMixer';
+import { GameplayRuntime, type RuntimeUiSnapshot } from './GameplayRuntime';
 import { GltfAssetLoader } from './GltfAssetLoader';
+import { ParticleEmitterInstance } from './ParticleSystem';
 import type { RuntimeInputState } from './ScriptRunner';
 import { Sprite25DInstance } from './Sprite25DHelper';
 import { TextureCache } from './TextureCache';
@@ -40,6 +44,7 @@ export interface ViewportCallbacks {
   onSelectEntity: (entityId: string | null) => void;
   onTransformCommit: (entityId: string, transform: Transform) => void;
   onPaintTiles?: (entityId: string, cells: TilePaintCell[]) => void;
+  onRuntimeUiChange?: (ui: RuntimeUiSnapshot | null) => void;
   onStats?: (stats: { fps: number; entities: number; drawCalls: number }) => void;
   onLog?: (level: 'info' | 'warn' | 'error', message: string) => void;
 }
@@ -49,7 +54,8 @@ interface EntityRuntimeRecord {
   sprites: Map<string, Sprite25DInstance>;
   meshes: Map<string, { object: THREE.Object3D; signature: string }>;
   tilemaps: Map<string, TilemapInstance>;
-  lights: Map<string, { light: THREE.Light; helper: THREE.Mesh; signature: string }>;
+  particles: Map<string, ParticleEmitterInstance>;
+  lights: Map<string, { light: THREE.Light; helper: THREE.Mesh; baseIntensity: number; flicker: boolean; flickerSpeed: number; flickerAmount: number; signature: string }>;
   cameras: Map<string, { camera: THREE.Camera; helper: THREE.Group; signature: string }>;
   colliders: Map<string, { helper: THREE.LineSegments; signature: string }>;
 }
@@ -84,8 +90,10 @@ export class SceneViewportRuntime {
 
   private textureCache = new TextureCache();
   private gltfLoader = new GltfAssetLoader();
+  private audioMixer = new AudioMixer();
   private gameplayRuntime: GameplayRuntime;
   private entityRecords = new Map<string, EntityRuntimeRecord>();
+  private elapsedClock = 0;
 
   private currentProject: VoksaProject | null = null;
   private selectedEntityId: string | null = null;
@@ -240,15 +248,16 @@ export class SceneViewportRuntime {
     this.gameplayRuntime = new GameplayRuntime({
       onLog: (level, source, message) =>
         this.callbacks.onLog?.(level, `[${source}] ${message}`),
-      onPlayAudio: (assetId, volume, loop) => {
+      onPlayAudio: (assetId, volume, loop, channel) => {
         const asset = this.currentProject?.assets[assetId];
-        if (asset?.kind === 'audio' && typeof Audio !== 'undefined') {
-          const audio = new Audio(asset.dataUrl);
-          audio.volume = Math.max(0, Math.min(1, volume));
-          audio.loop = loop;
-          void audio.play().catch(() => {});
+        if (asset?.kind === 'audio') {
+          this.audioMixer.playClip(asset.dataUrl, { volume, loop, channel });
         }
       },
+      onPlayRetroSfx: (kind) => this.audioMixer.playRetroSfx(kind),
+      onSpawnParticleBurst: (entityId, count, preset) =>
+        this.triggerParticleBurst(entityId, count, preset),
+      onUiChange: (snapshot) => this.callbacks.onRuntimeUiChange?.(snapshot),
     });
 
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
@@ -638,15 +647,43 @@ export class SceneViewportRuntime {
     this.syncGizmoAttachment();
   }
 
+  triggerParticleBurst(
+    entityId: string,
+    count?: number,
+    preset?: ParticlePreset
+  ): void {
+    const rec = this.entityRecords.get(entityId);
+    if (!rec) return;
+    for (const emitter of rec.particles.values()) {
+      emitter.burst(count, preset);
+    }
+  }
+
+  previewRetroSfx(kind: RetroSfxName): void {
+    this.audioMixer.playRetroSfx(kind);
+  }
+
+  advanceDialogue(choiceId?: string): void {
+    if (!this.currentProject) return;
+    this.gameplayRuntime.advanceDialogue(this.currentProject, choiceId);
+  }
+
+  closeDialogue(): void {
+    if (!this.currentProject) return;
+    this.gameplayRuntime.closeDialogue(this.currentProject);
+  }
+
   setPlayState(state: PlayState): void {
     const prevState = this.playState;
     this.playState = state;
     const isStopped = state === 'stopped';
 
     if (isStopped) {
+      this.audioMixer.stopAll();
       this.gameplayRuntime.reset();
       this.inputState.keysDown.clear();
       this.inputState.keysPressedThisFrame.clear();
+      this.callbacks.onRuntimeUiChange?.(null);
     } else if (prevState === 'stopped') {
       this.gameplayRuntime.reset();
       this.inputState.keysDown.clear();
@@ -691,8 +728,18 @@ export class SceneViewportRuntime {
     const scene = getActiveScene(project);
 
     this.threeScene.background = new THREE.Color(scene.backgroundColor || '#0f1118');
+    if (scene.fogEnabled) {
+      this.threeScene.fog = new THREE.Fog(
+        scene.fogColor || scene.backgroundColor || '#0f1118',
+        scene.fogNear ?? 8,
+        scene.fogFar ?? 28
+      );
+    } else {
+      this.threeScene.fog = null;
+    }
     this.ambientLight.color.set(scene.ambientLightColor || '#8d9ec4');
     this.ambientLight.intensity = scene.ambientLightIntensity;
+    this.audioMixer.updateSettings(project.settings.audioMixer);
 
     this.gridHelper.visible = project.settings.showGrid;
     this.axesHelper.visible = project.settings.showAxes;
@@ -732,6 +779,7 @@ export class SceneViewportRuntime {
           sprites: new Map(),
           meshes: new Map(),
           tilemaps: new Map(),
+          particles: new Map(),
           lights: new Map(),
           cameras: new Map(),
           colliders: new Map(),
@@ -823,6 +871,13 @@ export class SceneViewportRuntime {
         rec.tilemaps.delete(cid);
       }
     }
+    for (const [cid, p] of rec.particles.entries()) {
+      if (!activeIds.has(cid)) {
+        rec.group.remove(p.mesh);
+        p.dispose();
+        rec.particles.delete(cid);
+      }
+    }
 
     for (const comp of entity.components) {
       if (comp.type === 'SpriteRenderer') {
@@ -831,6 +886,8 @@ export class SceneViewportRuntime {
         this.syncMeshComponent(entity.id, comp, rec, project);
       } else if (comp.type === 'Tilemap') {
         this.syncTilemapComponent(entity.id, comp, rec, project);
+      } else if (comp.type === 'ParticleEmitter') {
+        this.syncParticleComponent(entity.id, comp, rec);
       } else if (comp.type === 'Light') {
         this.syncLightComponent(entity.id, comp, rec, showHelpers);
       } else if (comp.type === 'Camera') {
@@ -839,6 +896,20 @@ export class SceneViewportRuntime {
         this.syncColliderComponent(entity.id, comp, rec, showHelpers);
       }
     }
+  }
+
+  private syncParticleComponent(
+    entityId: string,
+    comp: ParticleEmitterComponent,
+    rec: EntityRuntimeRecord
+  ): void {
+    let instance = rec.particles.get(comp.id);
+    if (!instance) {
+      instance = new ParticleEmitterInstance(comp, entityId);
+      rec.particles.set(comp.id, instance);
+      rec.group.add(instance.mesh);
+    }
+    instance.updateConfig(comp);
   }
 
   private syncTilemapComponent(
@@ -964,7 +1035,7 @@ export class SceneViewportRuntime {
     rec: EntityRuntimeRecord,
     showHelpers: boolean
   ): void {
-    const sig = `${comp.lightType}:${comp.color}:${comp.intensity}:${comp.distance}:${comp.castShadow}`;
+    const sig = `${comp.lightType}:${comp.color}:${comp.intensity}:${comp.distance}:${comp.castShadow}:${Boolean(comp.flicker)}:${comp.flickerSpeed ?? 6}:${comp.flickerAmount ?? 0.25}`;
     const existing = rec.lights.get(comp.id);
 
     if (existing && existing.signature === sig) {
@@ -1016,7 +1087,15 @@ export class SceneViewportRuntime {
 
     rec.group.add(light);
     rec.group.add(helper);
-    rec.lights.set(comp.id, { light, helper, signature: sig });
+    rec.lights.set(comp.id, {
+      light,
+      helper,
+      baseIntensity: comp.intensity,
+      flicker: Boolean(comp.flicker),
+      flickerSpeed: comp.flickerSpeed ?? 6,
+      flickerAmount: comp.flickerAmount ?? 0.25,
+      signature: sig,
+    });
   }
 
   private syncCameraComponent(
@@ -1214,6 +1293,7 @@ export class SceneViewportRuntime {
         } else if (comp.type === 'Light') {
           const lightEntry = rec.lights.get(comp.id);
           if (lightEntry) {
+            lightEntry.baseIntensity = comp.intensity;
             lightEntry.light.intensity = comp.intensity;
             lightEntry.light.visible = comp.enabled;
           }
@@ -1274,10 +1354,27 @@ export class SceneViewportRuntime {
         : this.getActivePlayCamera();
 
     const allowPlayback = simDt > 0;
+    this.elapsedClock += simDt;
     for (const rec of this.entityRecords.values()) {
       for (const sprite of rec.sprites.values()) {
         sprite.tick(simDt, allowPlayback);
         sprite.updateBillboard(renderCamera);
+      }
+      if (allowPlayback) {
+        for (const emitter of rec.particles.values()) {
+          emitter.tick(simDt);
+        }
+        for (const l of rec.lights.values()) {
+          if (l.flicker && l.light.visible) {
+            const wave =
+              Math.sin(this.elapsedClock * l.flickerSpeed) * 0.6 +
+              Math.sin(this.elapsedClock * l.flickerSpeed * 2.3) * 0.4;
+            l.light.intensity = Math.max(
+              0.1,
+              l.baseIntensity * (1 + wave * l.flickerAmount)
+            );
+          }
+        }
       }
     }
 
@@ -1308,6 +1405,7 @@ export class SceneViewportRuntime {
     for (const sp of rec.sprites.values()) sp.dispose();
     for (const m of rec.meshes.values()) this.disposeObject3D(m.object);
     for (const tm of rec.tilemaps.values()) tm.dispose();
+    for (const p of rec.particles.values()) p.dispose();
     for (const l of rec.lights.values()) this.disposeObject3D(l.helper);
     for (const c of rec.cameras.values()) this.disposeObject3D(c.helper);
     for (const col of rec.colliders.values()) this.disposeObject3D(col.helper);
@@ -1330,6 +1428,7 @@ export class SceneViewportRuntime {
     this.entityRecords.clear();
     this.textureCache.dispose();
     this.gltfLoader.dispose();
+    this.audioMixer.dispose();
     this.transformControls.dispose();
     this.orbitControls.dispose();
     this.renderer.dispose();

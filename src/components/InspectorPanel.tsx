@@ -2,14 +2,18 @@ import {
   Box,
   Camera,
   Code2,
+  Eye,
+  Flame,
   Gamepad2,
   Grid3X3,
   Image as ImageIcon,
+  MessageSquare,
   Paintbrush,
   Plus,
   RotateCcw,
   Search,
   Sliders,
+  Sparkles,
   Sun,
   Target,
   Trash2,
@@ -17,18 +21,29 @@ import {
   Workflow,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { generateId, getActiveScene } from '../engine/commandDispatcher';
+import {
+  createDefaultHud,
+  generateId,
+  getActiveScene,
+} from '../engine/commandDispatcher';
 import { resolveTagFrameRange } from '../engine/voksaPixelImporter';
+import { getParticlePresetDefaults } from '../runtime/ParticleSystem';
 import { useEngineStore } from '../store/useEngineStore';
 import type {
   ComponentType,
   EntityComponent,
   EventActionType,
   EventTriggerType,
+  ParticlePreset,
   SpriteRendererComponent,
   VisualEventRule,
 } from '../types/components';
-import type { SpritesheetAsset, Vec3 } from '../types/project';
+import type {
+  DialogueAsset,
+  DialogueNode,
+  SpritesheetAsset,
+  Vec3,
+} from '../types/project';
 
 const ADDABLE_COMPONENTS: Array<{
   type: ComponentType;
@@ -37,15 +52,17 @@ const ADDABLE_COMPONENTS: Array<{
 }> = [
   { type: 'SpriteRenderer', label: 'Sprite Renderer (2D/2.5D)', phase: 'P1' },
   { type: 'MeshRenderer', label: 'Mesh Renderer (Primitive / GLB)', phase: 'P1' },
-  { type: 'Light', label: 'Light (Directional / Point)', phase: 'P1' },
+  { type: 'Light', label: 'Light (Directional / Point / Flicker)', phase: 'P3' },
   { type: 'Camera', label: 'Camera (Follow & Bounds)', phase: 'P2' },
   { type: 'Tilemap', label: 'Tilemap / 3D GridMap', phase: 'P2' },
   { type: 'CharacterController', label: 'Character Controller (WASD/Jump/Atk)', phase: 'P2' },
   { type: 'Collider', label: 'Collider (Solid / Trigger)', phase: 'P2' },
   { type: 'RigidBody', label: 'RigidBody Physics', phase: 'P2' },
+  { type: 'ParticleEmitter', label: 'Particle VFX Emitter (Embers/Dust/Boom)', phase: 'P3' },
+  { type: 'DialogueTrigger', label: 'Dialogue NPC Trigger', phase: 'P3' },
   { type: 'EventGraph', label: 'Visual Events (Trigger -> Action)', phase: 'P2' },
   { type: 'Script', label: 'TypeScript / JS Script', phase: 'P2' },
-  { type: 'AudioSource', label: 'Audio Source', phase: 'P3' },
+  { type: 'AudioSource', label: 'Audio Source (SFX / BGM)', phase: 'P3' },
 ];
 
 function SpriteLivePreview({
@@ -216,6 +233,10 @@ function componentIcon(type: ComponentType) {
       return <Gamepad2 className="w-3.5 h-3.5 text-[#e07a42]" />;
     case 'EventGraph':
       return <Workflow className="w-3.5 h-3.5 text-[#5cd6ed]" />;
+    case 'ParticleEmitter':
+      return <Flame className="w-3.5 h-3.5 text-[#ffb692]" />;
+    case 'DialogueTrigger':
+      return <MessageSquare className="w-3.5 h-3.5 text-[#5cd6ed]" />;
     case 'AudioSource':
       return <Volume2 className="w-3.5 h-3.5 text-[#5cd6ed]" />;
     case 'Script':
@@ -227,7 +248,11 @@ export function InspectorPanel() {
   const project = useEngineStore((s) => s.runtimeProject ?? s.project);
   const setBottomTab = useEngineStore((s) => s.setBottomTab);
   const setTileBrush = useEngineStore((s) => s.setTileBrush);
+  const selectAsset = useEngineStore((s) => s.selectAsset);
   const selectedEntityId = useEngineStore((s) => s.selectedEntityId);
+  const selectedAssetId = useEngineStore((s) => s.selectedAssetId);
+  const hudPreviewInEditor = useEngineStore((s) => s.hudPreviewInEditor);
+  const toggleHudPreview = useEngineStore((s) => s.toggleHudPreview);
   const executeCommands = useEngineStore((s) => s.executeCommands);
 
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -235,6 +260,7 @@ export function InspectorPanel() {
 
   const scene = getActiveScene(project);
   const entity = selectedEntityId ? scene.entities[selectedEntityId] : null;
+  const selectedAsset = selectedAssetId ? project.assets[selectedAssetId] : null;
   const assetList = Object.values(project.assets);
 
   const patchComponent = (
@@ -247,20 +273,218 @@ export function InspectorPanel() {
     ]);
   };
 
+  // Dialogue / Data Asset Inspector
+  if (!entity && selectedAsset?.kind === 'dialogue') {
+    const dlg: DialogueAsset = selectedAsset;
+    const patchDialogue = (patch: Partial<DialogueAsset>) => {
+      executeCommands([{ type: 'UPDATE_ASSET', assetId: dlg.id, patch }]);
+    };
+
+    const updateNode = (nodeId: string, patch: Partial<DialogueNode>) => {
+      patchDialogue({
+        nodes: dlg.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n)),
+      });
+    };
+
+    return (
+      <aside className="w-80 bg-[#1a1b20] border-l border-[#2f3035] flex flex-col shrink-0 min-h-0">
+        <div className="h-8 px-2.5 bg-[#1e1f24] border-b border-[#2f3035] flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-1.5">
+            <MessageSquare className="w-3.5 h-3.5 text-[#5cd6ed]" />
+            <span className="font-headline text-[11px] font-semibold uppercase tracking-wider text-[#5cd6ed]">
+              Dialogue Asset
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => selectAsset(null)}
+            className="text-[10px] text-[#76767d] hover:text-[#e3e2e8] cursor-pointer"
+          >
+            Done
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5 text-xs">
+          <label className="block space-y-1">
+            <span className="text-[10px] text-[#b4b3bc]">Dialogue Name</span>
+            <input
+              value={dlg.name}
+              onChange={(e) => patchDialogue({ name: e.target.value })}
+              className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-[10px] text-[#b4b3bc]">Entry Node</span>
+            <select
+              value={dlg.startNodeId}
+              onChange={(e) => patchDialogue({ startNodeId: e.target.value })}
+              className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs font-mono"
+            >
+              {dlg.nodes.map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.id} ({n.speaker})
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {dlg.nodes.map((node, i) => (
+            <div
+              key={node.id}
+              className="bg-[#121318] border border-[#2f3035] rounded-md p-2 space-y-1.5"
+            >
+              <div className="flex items-center justify-between font-mono text-[10px]">
+                <span className="text-[#ffb692]">
+                  #{i + 1} · {node.id}
+                </span>
+                {dlg.nodes.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchDialogue({
+                        nodes: dlg.nodes.filter((n) => n.id !== node.id),
+                      })
+                    }
+                    className="text-[#76767d] hover:text-[#f87171] cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              <input
+                value={node.speaker}
+                onChange={(e) => updateNode(node.id, { speaker: e.target.value })}
+                placeholder="Speaker name"
+                className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs font-medium"
+              />
+
+              <textarea
+                rows={2}
+                value={node.text}
+                onChange={(e) => updateNode(node.id, { text: e.target.value })}
+                placeholder="Dialogue text..."
+                className="w-full bg-[#0d0e13] border border-[#2f3035] rounded p-1.5 text-[11px] text-[#e3e2e8] resize-y"
+              />
+
+              <label className="flex items-center justify-between gap-2 text-[10px] text-[#b4b3bc]">
+                <span>Next Node</span>
+                <select
+                  value={node.nextNodeId ?? ''}
+                  onChange={(e) =>
+                    updateNode(node.id, { nextNodeId: e.target.value || null })
+                  }
+                  className="bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-0.5 font-mono text-[10px]"
+                >
+                  <option value="">(End Dialogue)</option>
+                  {dlg.nodes
+                    .filter((other) => other.id !== node.id)
+                    .map((other) => (
+                      <option key={other.id} value={other.id}>
+                        {other.id} ({other.speaker})
+                      </option>
+                    ))}
+                </select>
+              </label>
+
+              {node.choices && node.choices.length > 0 && (
+                <div className="pt-1 border-t border-[#2f3035] space-y-1">
+                  <div className="text-[10px] text-[#5cd6ed] font-mono">
+                    Choices ({node.choices.length})
+                  </div>
+                  {node.choices.map((ch) => (
+                    <div key={ch.id} className="flex gap-1 items-center">
+                      <input
+                        value={ch.label}
+                        onChange={(e) =>
+                          updateNode(node.id, {
+                            choices: node.choices?.map((c) =>
+                              c.id === ch.id ? { ...c, label: e.target.value } : c
+                            ),
+                          })
+                        }
+                        className="flex-1 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-0.5 text-[10px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateNode(node.id, {
+                            choices: node.choices?.filter((c) => c.id !== ch.id),
+                          })
+                        }
+                        className="text-[#76767d] hover:text-[#f87171] cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  updateNode(node.id, {
+                    choices: [
+                      ...(node.choices ?? []),
+                      {
+                        id: generateId('ch'),
+                        label: 'New Option (+10 Score)',
+                        nextNodeId: null,
+                        scoreDelta: 10,
+                      },
+                    ],
+                  })
+                }
+                className="text-[10px] text-[#5cd6ed] hover:underline cursor-pointer"
+              >
+                + Add Branch Choice
+              </button>
+            </div>
+          ))}
+
+          <button
+            type="button"
+            onClick={() => {
+              const newId = generateId('node');
+              patchDialogue({
+                nodes: [
+                  ...dlg.nodes,
+                  {
+                    id: newId,
+                    speaker: dlg.nodes[0]?.speaker || 'NPC',
+                    text: 'New dialogue line...',
+                    nextNodeId: null,
+                  },
+                ],
+              });
+            }}
+            className="w-full py-1.5 rounded bg-[#292a2f] hover:bg-[#34343a] border border-[#3f4149] text-xs text-[#e3e2e8] flex items-center justify-center gap-1 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5 text-[#5cd6ed]" />
+            <span>Add Dialogue Node</span>
+          </button>
+        </div>
+      </aside>
+    );
+  }
+
   if (!entity) {
+    const hud = project.hud ?? createDefaultHud();
     return (
       <aside className="w-80 bg-[#1a1b20] border-l border-[#2f3035] flex flex-col shrink-0 min-h-0">
         <div className="h-8 px-2.5 bg-[#1e1f24] border-b border-[#2f3035] flex items-center gap-1.5 shrink-0">
           <Sliders className="w-3.5 h-3.5 text-[#e07a42]" />
           <span className="font-headline text-[11px] font-semibold uppercase tracking-wider text-[#b4b3bc]">
-            Scene & Settings
+            Scene, Fog & HUD
           </span>
         </div>
 
         <div className="flex-1 overflow-y-auto p-3 space-y-4 text-xs">
           <div className="space-y-2">
             <div className="font-headline text-[11px] uppercase tracking-wider text-[#76767d]">
-              Active Scene
+              Active Scene & Atmosphere
             </div>
             <label className="block space-y-1">
               <span className="text-[11px] text-[#b4b3bc]">Scene Name</span>
@@ -335,6 +559,180 @@ export function InspectorPanel() {
                 className="w-full vk-slider"
               />
             </label>
+
+            <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] pt-1 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(scene.fogEnabled)}
+                onChange={(e) =>
+                  executeCommands([
+                    { type: 'UPDATE_SCENE', patch: { fogEnabled: e.target.checked } },
+                  ])
+                }
+                className="accent-[#e07a42]"
+              />
+              <span>Atmospheric Depth Fog (HD-2D / 3D)</span>
+            </label>
+
+            {scene.fogEnabled && (
+              <div className="grid grid-cols-3 gap-1.5">
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-[#76767d]">Fog Color</span>
+                  <input
+                    type="color"
+                    value={scene.fogColor || scene.backgroundColor}
+                    onChange={(e) =>
+                      executeCommands([
+                        { type: 'UPDATE_SCENE', patch: { fogColor: e.target.value } },
+                      ])
+                    }
+                    className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded cursor-pointer"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-[#76767d]">Near</span>
+                  <input
+                    type="number"
+                    value={scene.fogNear ?? 12}
+                    onChange={(e) =>
+                      executeCommands([
+                        {
+                          type: 'UPDATE_SCENE',
+                          patch: { fogNear: parseFloat(e.target.value) || 8 },
+                        },
+                      ])
+                    }
+                    className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-[#76767d]">Far</span>
+                  <input
+                    type="number"
+                    value={scene.fogFar ?? 32}
+                    onChange={(e) =>
+                      executeCommands([
+                        {
+                          type: 'UPDATE_SCENE',
+                          patch: { fogFar: parseFloat(e.target.value) || 28 },
+                        },
+                      ])
+                    }
+                    className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+
+          {/* In-Game HUD / UI Canvas Settings */}
+          <div className="border-t border-[#2f3035] pt-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-headline text-[11px] uppercase tracking-wider text-[#5cd6ed]">
+                In-Game HUD Canvas
+              </span>
+              <button
+                type="button"
+                onClick={toggleHudPreview}
+                className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] border cursor-pointer ${
+                  hudPreviewInEditor
+                    ? 'bg-[#004e5a] border-[#5cd6ed] text-[#5cd6ed]'
+                    : 'bg-[#292a2f] border-[#3f4149] text-[#b4b3bc]'
+                }`}
+              >
+                <Eye className="w-3 h-3" />
+                <span>Preview</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3 text-[11px] text-[#b4b3bc]">
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={hud.enabled}
+                  onChange={(e) =>
+                    executeCommands([
+                      { type: 'UPDATE_HUD', patch: { enabled: e.target.checked } },
+                    ])
+                  }
+                  className="accent-[#e07a42]"
+                />
+                <span>Enable HUD</span>
+              </label>
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={hud.showHpBar}
+                  onChange={(e) =>
+                    executeCommands([
+                      { type: 'UPDATE_HUD', patch: { showHpBar: e.target.checked } },
+                    ])
+                  }
+                  className="accent-[#e07a42]"
+                />
+                <span>HP Bar</span>
+              </label>
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={hud.showScore}
+                  onChange={(e) =>
+                    executeCommands([
+                      { type: 'UPDATE_HUD', patch: { showScore: e.target.checked } },
+                    ])
+                  }
+                  className="accent-[#e07a42]"
+                />
+                <span>Score</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Start HP</span>
+                <input
+                  type="number"
+                  value={hud.hpCurrent}
+                  onChange={(e) =>
+                    executeCommands([
+                      {
+                        type: 'UPDATE_HUD',
+                        patch: { hpCurrent: parseFloat(e.target.value) || 0 },
+                      },
+                    ])
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Max HP</span>
+                <input
+                  type="number"
+                  value={hud.hpMax}
+                  onChange={(e) =>
+                    executeCommands([
+                      {
+                        type: 'UPDATE_HUD',
+                        patch: { hpMax: Math.max(1, parseFloat(e.target.value) || 100) },
+                      },
+                    ])
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Score Tag</span>
+                <input
+                  value={hud.scoreLabel}
+                  onChange={(e) =>
+                    executeCommands([
+                      { type: 'UPDATE_HUD', patch: { scoreLabel: e.target.value } },
+                    ])
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+            </div>
           </div>
 
           <div className="border-t border-[#2f3035] pt-3 space-y-2">
@@ -797,6 +1195,22 @@ export function InspectorPanel() {
                 className="accent-[#e07a42]"
               />
               <span>Cast Dynamic Shadows</span>
+            </label>
+
+            <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(comp.flicker)}
+                onChange={(e) =>
+                  patchComponent(comp.id, {
+                    flicker: e.target.checked,
+                    flickerSpeed: comp.flickerSpeed ?? 7,
+                    flickerAmount: comp.flickerAmount ?? 0.25,
+                  })
+                }
+                className="accent-[#e07a42]"
+              />
+              <span>Torch / Arcane Flicker Pulse</span>
             </label>
           </div>
         );
@@ -1296,7 +1710,12 @@ export function InspectorPanel() {
                     <option value="MOVE_ENTITY">Move Delta (x,y,z)</option>
                     <option value="TOGGLE_VISIBILITY">Toggle Visible</option>
                     <option value="SET_LIGHT_INTENSITY">Set Light Power</option>
-                    <option value="PLAY_AUDIO">Play Audio</option>
+                    <option value="SPAWN_PARTICLE_BURST">Particle VFX Burst</option>
+                    <option value="ADD_SCORE">Add Score (+N)</option>
+                    <option value="MODIFY_HP">Modify HP (+/-N)</option>
+                    <option value="START_DIALOGUE">Start Dialogue (ID)</option>
+                    <option value="PLAY_SFX">Play Retro SFX</option>
+                    <option value="PLAY_AUDIO">Play Audio Clip</option>
                     <option value="DESTROY_ENTITY">Hide / Destroy</option>
                   </select>
 
@@ -1382,6 +1801,196 @@ export function InspectorPanel() {
           </div>
         );
 
+      case 'ParticleEmitter':
+        return (
+          <div className="space-y-2.5 text-xs">
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#b4b3bc]">VFX Preset</span>
+              <select
+                value={comp.preset}
+                onChange={(e) => {
+                  const preset = e.target.value as ParticlePreset;
+                  patchComponent(comp.id, getParticlePresetDefaults(preset));
+                }}
+                className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+              >
+                <option value="embers">Forge Embers / Fire</option>
+                <option value="explosion">Explosion / Sparks Burst</option>
+                <option value="dust">Jump / Footstep Dust</option>
+                <option value="arcane">Arcane Magic Wisps</option>
+                <option value="rain">Ambient Rain / Weather</option>
+              </select>
+            </label>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Rate/s</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={comp.emitRate}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      emitRate: Math.max(0, parseFloat(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Speed</span>
+                <input
+                  type="number"
+                  step={0.2}
+                  value={comp.speed}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      speed: parseFloat(e.target.value) || 1,
+                    })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Life (s)</span>
+                <input
+                  type="number"
+                  step={0.1}
+                  min={0.1}
+                  value={comp.lifetime}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      lifetime: Math.max(0.1, parseFloat(e.target.value) || 0.5),
+                    })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Start Color</span>
+                <input
+                  type="color"
+                  value={comp.startColor}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { startColor: e.target.value })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded cursor-pointer"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">End Color</span>
+                <input
+                  type="color"
+                  value={comp.endColor}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { endColor: e.target.value })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded cursor-pointer"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center gap-3 text-[11px] text-[#b4b3bc]">
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={comp.playing}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { playing: e.target.checked })
+                  }
+                  className="accent-[#e07a42]"
+                />
+                <span>Playing</span>
+              </label>
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={comp.loop}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { loop: e.target.checked })
+                  }
+                  className="accent-[#e07a42]"
+                />
+                <span>Continuous Loop</span>
+              </label>
+            </div>
+          </div>
+        );
+
+      case 'DialogueTrigger': {
+        const dialogueAssets = assetList.filter((a) => a.kind === 'dialogue');
+        return (
+          <div className="space-y-2 text-xs">
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#b4b3bc]">Dialogue Asset</span>
+              <select
+                value={comp.dialogueAssetId ?? ''}
+                onChange={(e) =>
+                  patchComponent(comp.id, { dialogueAssetId: e.target.value || null })
+                }
+                className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+              >
+                <option value="">(Select Dialogue)</option>
+                {dialogueAssets.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} ({d.nodes.length} nodes)
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Interact Key</span>
+                <input
+                  value={comp.interactKey}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { interactKey: e.target.value })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+              <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] pt-4 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={comp.autoTriggerOnEnter}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { autoTriggerOnEnter: e.target.checked })
+                  }
+                  className="accent-[#e07a42]"
+                />
+                <span>Auto-Open</span>
+              </label>
+            </div>
+
+            <label className="block space-y-0.5">
+              <span className="text-[10px] text-[#76767d]">Prompt Text</span>
+              <input
+                value={comp.promptText}
+                onChange={(e) =>
+                  patchComponent(comp.id, { promptText: e.target.value })
+                }
+                className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+              />
+            </label>
+
+            {comp.dialogueAssetId && (
+              <button
+                type="button"
+                onClick={() => selectAsset(comp.dialogueAssetId)}
+                className="w-full py-1 rounded bg-[#004e5a]/60 hover:bg-[#004e5a] border border-[#5cd6ed]/60 text-[11px] text-[#5cd6ed] flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Edit Dialogue Nodes</span>
+              </button>
+            )}
+          </div>
+        );
+      }
+
       case 'AudioSource': {
         const audioAssets = assetList.filter((a) => a.kind === 'audio');
         return (
@@ -1400,10 +2009,22 @@ export function InspectorPanel() {
                 </option>
               ))}
             </select>
-            <div className="flex items-center justify-between text-[11px] text-[#b4b3bc]">
-              <span>Volume</span>
-              <span className="font-mono">{Math.round(comp.volume * 100)}%</span>
+
+            <div className="grid grid-cols-2 gap-2 items-center">
+              <select
+                value={comp.channel ?? 'sfx'}
+                onChange={(e) => patchComponent(comp.id, { channel: e.target.value })}
+                className="bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+              >
+                <option value="sfx">Channel: SFX</option>
+                <option value="bgm">Channel: BGM</option>
+              </select>
+              <div className="flex items-center justify-between text-[11px] text-[#b4b3bc]">
+                <span>Vol</span>
+                <span className="font-mono">{Math.round(comp.volume * 100)}%</span>
+              </div>
             </div>
+
             <input
               type="range"
               min={0}
@@ -1415,6 +2036,29 @@ export function InspectorPanel() {
               }
               className="w-full vk-slider"
             />
+
+            <div className="flex items-center gap-3 text-[11px] text-[#b4b3bc]">
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={comp.loop}
+                  onChange={(e) => patchComponent(comp.id, { loop: e.target.checked })}
+                  className="accent-[#e07a42]"
+                />
+                <span>Loop</span>
+              </label>
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={comp.playOnStart}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { playOnStart: e.target.checked })
+                  }
+                  className="accent-[#e07a42]"
+                />
+                <span>Play On Start</span>
+              </label>
+            </div>
           </div>
         );
       }

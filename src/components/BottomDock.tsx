@@ -4,33 +4,45 @@ import {
   FolderArchive,
   Grid3X3,
   Image as ImageIcon,
+  MessageSquare,
   Minus,
   Paintbrush,
+  Play,
   Plus,
   Search,
   Terminal,
   Trash2,
   Upload,
   Volume2,
+  VolumeX,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
-import { getActiveScene } from '../engine/commandDispatcher';
+import { useMemo, useRef, useState } from 'react';
+import {
+  createDefaultSettings,
+  generateId,
+  getActiveScene,
+} from '../engine/commandDispatcher';
 import { BUILTIN_TILE_PALETTE } from '../engine/tilePalette';
 import { importAssetFiles } from '../engine/voksaPixelImporter';
+import { AudioMixer, type RetroSfxName } from '../runtime/AudioMixer';
 import { useConsoleStore } from '../store/useConsoleStore';
 import { useEngineStore } from '../store/useEngineStore';
 import type { TilemapComponent } from '../types/components';
-import type { AssetRecord } from '../types/project';
+import type { AssetRecord, DialogueAsset } from '../types/project';
 
 export function BottomDock() {
   const project = useEngineStore((s) => s.runtimeProject ?? s.project);
   const selectedEntityId = useEngineStore((s) => s.selectedEntityId);
+  const selectedAssetId = useEngineStore((s) => s.selectedAssetId);
   const bottomTab = useEngineStore((s) => s.bottomTab);
   const tileBrush = useEngineStore((s) => s.tileBrush);
   const setBottomTab = useEngineStore((s) => s.setBottomTab);
   const setTileBrush = useEngineStore((s) => s.setTileBrush);
   const selectEntity = useEngineStore((s) => s.selectEntity);
+  const selectAsset = useEngineStore((s) => s.selectAsset);
   const executeCommands = useEngineStore((s) => s.executeCommands);
+
+  const previewMixer = useMemo(() => new AudioMixer(), []);
 
   const logs = useConsoleStore((s) => s.logs);
   const log = useConsoleStore((s) => s.log);
@@ -151,6 +163,19 @@ export function BottomDock() {
 
           <button
             type="button"
+            onClick={() => setBottomTab('audio')}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-t text-[11px] font-medium transition-colors cursor-pointer ${
+              bottomTab === 'audio'
+                ? 'bg-[#1a1b20] text-[#ffb692] border-t-2 border-[#e07a42]'
+                : 'text-[#b4b3bc] hover:text-[#e3e2e8]'
+            }`}
+          >
+            <Volume2 className="w-3.5 h-3.5" />
+            <span>Audio Mixer</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setBottomTab('console')}
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded-t text-[11px] font-medium transition-colors cursor-pointer ${
               bottomTab === 'console'
@@ -185,6 +210,37 @@ export function BottomDock() {
                 className="w-36 bg-[#0d0e13] border border-[#2f3035] rounded pl-6 pr-2 py-0.5 text-[11px] text-[#e3e2e8] outline-none"
               />
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const startId = generateId('node');
+                const dlg: DialogueAsset = {
+                  id: generateId('dlg'),
+                  name: `Dialogue ${assets.filter((a) => a.kind === 'dialogue').length + 1}`,
+                  kind: 'dialogue',
+                  importedAt: Date.now(),
+                  startNodeId: startId,
+                  nodes: [
+                    {
+                      id: startId,
+                      speaker: 'NPC',
+                      text: 'Greetings traveler! Edit this line in the Dialogue Inspector.',
+                      nextNodeId: null,
+                    },
+                  ],
+                };
+                executeCommands(
+                  [{ type: 'IMPORT_ASSET', asset: dlg }],
+                  `Created Dialogue asset "${dlg.name}".`
+                );
+                selectAsset(dlg.id);
+              }}
+              className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-[#292a2f] hover:bg-[#34343a] text-[#5cd6ed] border border-[#3f4149] transition-colors cursor-pointer"
+            >
+              <MessageSquare className="w-3 h-3" />
+              <span>+ Dialogue</span>
+            </button>
 
             <button
               type="button"
@@ -243,12 +299,21 @@ export function BottomDock() {
             {filteredAssets.map((asset) => (
               <div
                 key={asset.id}
-                draggable
+                draggable={asset.kind !== 'dialogue'}
+                onClick={() => {
+                  if (asset.kind === 'dialogue') {
+                    selectAsset(asset.id);
+                  }
+                }}
                 onDragStart={(e) => {
                   e.dataTransfer.setData('text/voksa-asset', asset.id);
                   e.dataTransfer.effectAllowed = 'copy';
                 }}
-                className="group w-36 bg-[#121318] border border-[#2f3035] hover:border-[#5cd6ed] rounded-md p-1.5 flex flex-col gap-1.5 transition-colors cursor-grab active:cursor-grabbing"
+                className={`group w-36 bg-[#121318] border rounded-md p-1.5 flex flex-col gap-1.5 transition-colors ${
+                  selectedAssetId === asset.id
+                    ? 'border-[#5cd6ed] ring-1 ring-[#5cd6ed]/60'
+                    : 'border-[#2f3035] hover:border-[#5cd6ed]'
+                } ${asset.kind === 'dialogue' ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
               >
                 <div className="relative h-16 rounded checker-bg border border-[#2f3035] flex items-center justify-center overflow-hidden">
                   {asset.kind === 'spritesheet' || asset.kind === 'texture' ? (
@@ -262,6 +327,13 @@ export function BottomDock() {
                       <Box className="w-6 h-6" />
                       <span className="font-mono text-[9px] uppercase">
                         .{asset.format}
+                      </span>
+                    </div>
+                  ) : asset.kind === 'dialogue' ? (
+                    <div className="flex flex-col items-center gap-0.5 text-[#ffb692]">
+                      <MessageSquare className="w-6 h-6" />
+                      <span className="font-mono text-[9px]">
+                        {asset.nodes.length} NODES
                       </span>
                     </div>
                   ) : (
@@ -278,14 +350,19 @@ export function BottomDock() {
                         ? 'IMG'
                         : asset.kind === 'model3d'
                           ? '3D'
-                          : 'SFX'}
+                          : asset.kind === 'dialogue'
+                            ? 'DLG'
+                            : 'SFX'}
                   </span>
 
                   <div className="absolute top-1 right-1 flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                    {asset.kind !== 'audio' && (
+                    {asset.kind !== 'audio' && asset.kind !== 'dialogue' && (
                       <button
                         type="button"
-                        onClick={() => handleSpawnAsset(asset)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSpawnAsset(asset);
+                        }}
                         title="Add to Scene"
                         className="p-0.5 rounded bg-[#e07a42] text-[#1a0a00] cursor-pointer"
                       >
@@ -294,12 +371,13 @@ export function BottomDock() {
                     )}
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={(e) => {
+                        e.stopPropagation();
                         executeCommands(
                           [{ type: 'DELETE_ASSET', assetId: asset.id }],
                           `Removed asset "${asset.name}".`
-                        )
-                      }
+                        );
+                      }}
                       title="Delete Asset"
                       className="p-0.5 rounded bg-[#1e1f24] text-[#f87171] cursor-pointer"
                     >
@@ -511,6 +589,137 @@ export function BottomDock() {
                   </button>
                 );
               })}
+            </div>
+          </div>
+        );
+      })()}
+
+      {bottomTab === 'audio' && (() => {
+        const mixer = project.settings.audioMixer ?? createDefaultSettings().audioMixer!;
+        const audioClips = assets.filter((a) => a.kind === 'audio');
+        const retroList: Array<{ id: RetroSfxName; label: string }> = [
+          { id: 'jump', label: 'Jump' },
+          { id: 'attack', label: 'Slash' },
+          { id: 'coin', label: 'Ember/Coin' },
+          { id: 'checkpoint', label: 'Checkpoint' },
+          { id: 'explosion', label: 'Explosion' },
+          { id: 'dialogue', label: 'Dialogue Blip' },
+        ];
+
+        const patchMixer = (patch: Partial<typeof mixer>) => {
+          const next = { ...mixer, ...patch };
+          previewMixer.updateSettings(next);
+          executeCommands([
+            { type: 'UPDATE_PROJECT_SETTINGS', patch: { audioMixer: next } },
+          ]);
+        };
+
+        return (
+          <div className="flex-1 p-3 grid grid-cols-[260px_1fr] gap-4 bg-[#121318]/60 overflow-y-auto text-xs">
+            <div className="space-y-2 border-r border-[#2f3035] pr-4">
+              <div className="flex items-center justify-between">
+                <span className="font-headline text-[11px] uppercase tracking-wider text-[#b4b3bc]">
+                  Mixer Channels
+                </span>
+                <button
+                  type="button"
+                  onClick={() => patchMixer({ muted: !mixer.muted })}
+                  className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] border cursor-pointer ${
+                    mixer.muted
+                      ? 'bg-[#3d2022] border-[#f87171] text-[#f87171]'
+                      : 'bg-[#292a2f] border-[#3f4149] text-[#4ade80]'
+                  }`}
+                >
+                  {mixer.muted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                  <span>{mixer.muted ? 'Muted' : 'Active'}</span>
+                </button>
+              </div>
+
+              {(
+                [
+                  ['masterVolume', 'Master'],
+                  ['bgmVolume', 'BGM Music'],
+                  ['sfxVolume', 'SFX Effects'],
+                ] as const
+              ).map(([key, label]) => (
+                <div key={key} className="space-y-0.5">
+                  <div className="flex justify-between text-[10px] text-[#b4b3bc]">
+                    <span>{label}</span>
+                    <span className="font-mono">{Math.round(mixer[key] * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={mixer[key]}
+                    onChange={(e) => patchMixer({ [key]: parseFloat(e.target.value) })}
+                    className="w-full vk-slider"
+                  />
+                </div>
+              ))}
+
+              <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] pt-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={mixer.retroSfxEnabled}
+                  onChange={(e) => patchMixer({ retroSfxEnabled: e.target.checked })}
+                  className="accent-[#e07a42]"
+                />
+                <span>Built-In Retro Synth SFX</span>
+              </label>
+            </div>
+
+            <div className="space-y-2.5">
+              <div>
+                <div className="font-headline text-[11px] uppercase tracking-wider text-[#76767d] mb-1.5">
+                  Retro Synth Soundboard (Click to Test)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {retroList.map((sfx) => (
+                    <button
+                      key={sfx.id}
+                      type="button"
+                      onClick={() => {
+                        previewMixer.updateSettings(mixer);
+                        previewMixer.playRetroSfx(sfx.id);
+                      }}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#292a2f] hover:bg-[#e07a42] text-[#e3e2e8] hover:text-[#1a0a00] border border-[#3f4149] text-[11px] font-mono transition-colors cursor-pointer"
+                    >
+                      <Play className="w-3 h-3 fill-current" />
+                      <span>{sfx.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="font-headline text-[11px] uppercase tracking-wider text-[#76767d] mb-1">
+                  Imported Audio Clips ({audioClips.length})
+                </div>
+                {audioClips.length === 0 ? (
+                  <div className="text-[11px] text-[#76767d]">
+                    Import `.wav`, `.ogg`, or `.mp3` files in the Assets tab to play BGM or custom SFX.
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {audioClips.map((clip) => (
+                      <button
+                        key={clip.id}
+                        type="button"
+                        onClick={() => {
+                          previewMixer.updateSettings(mixer);
+                          previewMixer.playClip(clip.dataUrl, { volume: 0.9, channel: 'sfx' });
+                        }}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#1a1b20] hover:border-[#4ade80] border border-[#2f3035] text-[11px] text-[#e3e2e8] cursor-pointer"
+                      >
+                        <Play className="w-3 h-3 text-[#4ade80]" />
+                        <span>{clip.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         );

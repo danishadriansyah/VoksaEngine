@@ -31,12 +31,15 @@ const PRESETS: Array<{ preset: EntityPreset; label: string; badge: string }> = [
   { preset: 'camera', label: 'Camera', badge: 'Cam' },
   { preset: 'directionalLight', label: 'Directional Light', badge: 'Light' },
   { preset: 'pointLight', label: 'Point Light', badge: 'Light' },
+  { preset: 'particle', label: 'Particle VFX Emitter', badge: 'VFX' },
+  { preset: 'dialogueNpc', label: 'Dialogue NPC Shrine', badge: 'NPC' },
   { preset: 'trigger', label: 'Trigger Collider', badge: 'Phys' },
 ];
 
 function getEntityIcon(node: EntityNode) {
   const types = new Set(node.components.map((c) => c.type));
   if (types.has('SpriteRenderer')) return <Image className="w-3.5 h-3.5 text-[#ffb692]" />;
+  if (types.has('ParticleEmitter')) return <Sparkles className="w-3.5 h-3.5 text-[#e07a42]" />;
   if (types.has('Light')) return <Sun className="w-3.5 h-3.5 text-[#fbbf24]" />;
   if (types.has('Camera')) return <Camera className="w-3.5 h-3.5 text-[#5cd6ed]" />;
   if (types.has('Tilemap')) return <Grid3X3 className="w-3.5 h-3.5 text-[#4ade80]" />;

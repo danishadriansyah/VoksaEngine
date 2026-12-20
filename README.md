@@ -61,5 +61,5 @@ Open `http://localhost:5174` (runs alongside Voksa Pixel on port `5173`).
 | :--- | :--- |
 | **Phase 1** *(Done)* | Core Studio Shell, 2D/2.5D/3D Three.js Viewport, `W/E/R` Gizmos, Command Dispatcher + Undo/Redo, Voksa Pixel `.zip`/`spritesheet.json` Importer, `.glb` Loader, Isolated Play Mode |
 | **Phase 2** *(Done)* | Built-in 2D Tilemap & 3D GridMap Painter with Auto-Colliders, AABB Physics & Trigger Volumes, Character Controllers (Platformer / Top-Down / 3D + Auto Tag Binding), Camera Follow/Bounds, Visual EventGraph & TypeScript Scripting |
-| **Phase 3** | Particle/VFX System, In-Game HUD/UI Canvas, Dialogue/Quest Inspector, Audio Mixer |
+| **Phase 3** *(Done)* | Built-In 2D/3D Particle VFX System (`embers`/`explosion`/`dust`/`arcane`/`rain`), Flickering Lights & Atmospheric Fog, In-Game HUD/UI Canvas (HP Bar, Score, Typewriter Dialogue Box), Dialogue Tree Asset Inspector, Audio Mixer + Procedural Retro Synth SFX |
 | **Phase 4** | Dual-Mode AI Scene Copilot (In-App Gemini API + Cloudflare Worker MCP Bridge) + One-Click Standalone HTML5 Game Export (`.zip`) |

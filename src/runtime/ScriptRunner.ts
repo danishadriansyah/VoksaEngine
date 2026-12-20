@@ -1,4 +1,6 @@
+import type { ParticlePreset } from '../types/components';
 import type { EntityNode, Scene, Vec3 } from '../types/project';
+import type { RetroSfxName } from './AudioMixer';
 
 export interface RuntimeInputState {
   keysDown: Set<string>;
@@ -17,6 +19,14 @@ export interface ScriptRuntimeContext {
   move: (dx: number, dy: number, dz?: number) => void;
   teleport: (pos: Vec3) => void;
   findEntity: (nameOrId: string) => EntityNode | undefined;
+  hud: {
+    addScore: (delta: number) => void;
+    modifyHp: (delta: number) => void;
+    setBanner: (text: string) => void;
+  };
+  sfx: (name: RetroSfxName) => void;
+  burst: (entityId?: string, preset?: ParticlePreset) => void;
+  startDialogue: (dialogueAssetId: string) => void;
 }
 
 export interface CompiledScriptHooks {

@@ -10,6 +10,8 @@ export type ComponentType =
   | 'RigidBody'
   | 'CharacterController'
   | 'EventGraph'
+  | 'ParticleEmitter'
+  | 'DialogueTrigger'
   | 'AudioSource'
   | 'Script';
 
@@ -66,6 +68,9 @@ export interface LightComponent extends BaseComponent {
   intensity: number;
   distance: number;
   castShadow: boolean;
+  flicker?: boolean;
+  flickerSpeed?: number;
+  flickerAmount?: number;
 }
 
 export interface CameraComponent extends BaseComponent {
@@ -140,6 +145,11 @@ export type EventActionType =
   | 'MOVE_ENTITY'
   | 'TOGGLE_VISIBILITY'
   | 'SET_LIGHT_INTENSITY'
+  | 'SPAWN_PARTICLE_BURST'
+  | 'ADD_SCORE'
+  | 'MODIFY_HP'
+  | 'START_DIALOGUE'
+  | 'PLAY_SFX'
   | 'PLAY_AUDIO'
   | 'DESTROY_ENTITY';
 
@@ -161,9 +171,37 @@ export interface EventGraphComponent extends BaseComponent {
   rules: VisualEventRule[];
 }
 
+export type ParticlePreset = 'embers' | 'explosion' | 'dust' | 'arcane' | 'rain';
+
+export interface ParticleEmitterComponent extends BaseComponent {
+  type: 'ParticleEmitter';
+  preset: ParticlePreset;
+  playing: boolean;
+  loop: boolean;
+  emitRate: number;
+  burstCount: number;
+  lifetime: number;
+  speed: number;
+  spread: number;
+  gravity: number;
+  startSize: number;
+  endSize: number;
+  startColor: string;
+  endColor: string;
+}
+
+export interface DialogueTriggerComponent extends BaseComponent {
+  type: 'DialogueTrigger';
+  dialogueAssetId: string | null;
+  interactKey: string;
+  autoTriggerOnEnter: boolean;
+  promptText: string;
+}
+
 export interface AudioSourceComponent extends BaseComponent {
   type: 'AudioSource';
   assetId: string | null;
+  channel?: 'sfx' | 'bgm';
   volume: number;
   loop: boolean;
   playOnStart: boolean;
@@ -185,5 +223,7 @@ export type EntityComponent =
   | RigidBodyComponent
   | CharacterControllerComponent
   | EventGraphComponent
+  | ParticleEmitterComponent
+  | DialogueTriggerComponent
   | AudioSourceComponent
   | ScriptComponent;

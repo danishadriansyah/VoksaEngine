@@ -1,15 +1,27 @@
-import { getActiveScene } from '../engine/commandDispatcher';
+import { createDefaultHud, getActiveScene } from '../engine/commandDispatcher';
 import type {
+  AudioSourceComponent,
   CameraComponent,
   CharacterControllerComponent,
+  DialogueTriggerComponent,
   EventGraphComponent,
   LightComponent,
+  ParticlePreset,
   RigidBodyComponent,
   ScriptComponent,
   SpriteRendererComponent,
   VisualEventRule,
 } from '../types/components';
-import type { EntityNode, Scene, Vec3, VoksaProject } from '../types/project';
+import type {
+  DialogueAsset,
+  DialogueNode,
+  EntityNode,
+  HudConfig,
+  Scene,
+  Vec3,
+  VoksaProject,
+} from '../types/project';
+import type { RetroSfxName } from './AudioMixer';
 import {
   aabbIntersects,
   collectSceneColliders,
@@ -33,9 +45,33 @@ interface EntitySimState {
   activeTriggers: Set<string>;
 }
 
+export interface ActiveDialogueState {
+  assetId: string;
+  assetName: string;
+  node: DialogueNode;
+}
+
+export interface RuntimeUiSnapshot {
+  hud: HudConfig;
+  activeDialogue: ActiveDialogueState | null;
+  interactPrompt: string | null;
+}
+
 export interface GameplayRuntimeHooks {
   onLog?: (level: 'info' | 'warn' | 'error', source: string, message: string) => void;
-  onPlayAudio?: (assetId: string, volume: number, loop: boolean) => void;
+  onPlayAudio?: (
+    assetId: string,
+    volume: number,
+    loop: boolean,
+    channel?: 'sfx' | 'bgm'
+  ) => void;
+  onPlayRetroSfx?: (kind: RetroSfxName) => void;
+  onSpawnParticleBurst?: (
+    entityId: string,
+    count?: number,
+    preset?: ParticlePreset
+  ) => void;
+  onUiChange?: (snapshot: RuntimeUiSnapshot) => void;
 }
 
 function pickAvailableTag(
@@ -79,6 +115,9 @@ export class GameplayRuntime {
   >();
   private started = false;
   private hooks: GameplayRuntimeHooks;
+  private activeDialogue: ActiveDialogueState | null = null;
+  private interactPrompt: string | null = null;
+  private lastUiSignature = '';
 
   constructor(hooks: GameplayRuntimeHooks = {}) {
     this.hooks = hooks;
@@ -88,6 +127,101 @@ export class GameplayRuntime {
     this.simStates.clear();
     this.compiledScripts.clear();
     this.started = false;
+    this.activeDialogue = null;
+    this.interactPrompt = null;
+    this.lastUiSignature = '';
+  }
+
+  private ensureHud(project: VoksaProject): HudConfig {
+    if (!project.hud) {
+      project.hud = createDefaultHud();
+    }
+    return project.hud;
+  }
+
+  private emitUiIfChanged(project: VoksaProject): void {
+    const hud = this.ensureHud(project);
+    const sig = `${hud.enabled}:${hud.hpCurrent}/${hud.hpMax}:${hud.scoreValue}:${hud.bannerText}:${this.activeDialogue?.assetId ?? ''}:${this.activeDialogue?.node.id ?? ''}:${this.interactPrompt ?? ''}`;
+    if (sig === this.lastUiSignature) return;
+    this.lastUiSignature = sig;
+    this.hooks.onUiChange?.({
+      hud: { ...hud },
+      activeDialogue: this.activeDialogue
+        ? {
+            ...this.activeDialogue,
+            node: { ...this.activeDialogue.node },
+          }
+        : null,
+      interactPrompt: this.interactPrompt,
+    });
+  }
+
+  startDialogue(project: VoksaProject, assetId: string): boolean {
+    const asset = project.assets[assetId];
+    if (!asset || asset.kind !== 'dialogue') return false;
+    const startNode =
+      asset.nodes.find((n) => n.id === asset.startNodeId) ?? asset.nodes[0];
+    if (!startNode) return false;
+
+    this.activeDialogue = {
+      assetId: asset.id,
+      assetName: asset.name,
+      node: startNode,
+    };
+    this.hooks.onPlayRetroSfx?.('dialogue');
+    this.emitUiIfChanged(project);
+    return true;
+  }
+
+  advanceDialogue(project: VoksaProject, choiceId?: string): void {
+    if (!this.activeDialogue) return;
+    const asset = project.assets[this.activeDialogue.assetId] as
+      | DialogueAsset
+      | undefined;
+    if (!asset || asset.kind !== 'dialogue') {
+      this.activeDialogue = null;
+      this.emitUiIfChanged(project);
+      return;
+    }
+
+    const currentNode = this.activeDialogue.node;
+    let nextId: string | null = currentNode.nextNodeId;
+
+    if (choiceId && currentNode.choices) {
+      const picked = currentNode.choices.find((c) => c.id === choiceId);
+      if (picked) {
+        nextId = picked.nextNodeId;
+        const hud = this.ensureHud(project);
+        if (picked.scoreDelta) {
+          hud.scoreValue += picked.scoreDelta;
+          this.hooks.onPlayRetroSfx?.('coin');
+        }
+        if (picked.hpDelta) {
+          hud.hpCurrent = Math.max(
+            0,
+            Math.min(hud.hpMax, hud.hpCurrent + picked.hpDelta)
+          );
+        }
+      }
+    }
+
+    if (!nextId) {
+      this.activeDialogue = null;
+      this.emitUiIfChanged(project);
+      return;
+    }
+
+    const nextNode = asset.nodes.find((n) => n.id === nextId);
+    this.activeDialogue = nextNode
+      ? { assetId: asset.id, assetName: asset.name, node: nextNode }
+      : null;
+    this.hooks.onPlayRetroSfx?.('dialogue');
+    this.emitUiIfChanged(project);
+  }
+
+  closeDialogue(project: VoksaProject): void {
+    this.activeDialogue = null;
+    this.emitUiIfChanged(project);
   }
 
   private getSimState(entityId: string): EntitySimState {
@@ -161,6 +295,29 @@ export class GameplayRuntime {
         Object.values(scene.entities).find(
           (e) => e.name.toLowerCase() === nameOrId.toLowerCase()
         ),
+      hud: {
+        addScore: (delta) => {
+          const hud = this.ensureHud(project);
+          hud.scoreValue += delta;
+          this.emitUiIfChanged(project);
+        },
+        modifyHp: (delta) => {
+          const hud = this.ensureHud(project);
+          hud.hpCurrent = Math.max(0, Math.min(hud.hpMax, hud.hpCurrent + delta));
+          this.emitUiIfChanged(project);
+        },
+        setBanner: (text) => {
+          const hud = this.ensureHud(project);
+          hud.bannerText = text;
+          this.emitUiIfChanged(project);
+        },
+      },
+      sfx: (name) => this.hooks.onPlayRetroSfx?.(name),
+      burst: (targetId, preset) =>
+        this.hooks.onSpawnParticleBurst?.(targetId ?? entity.id, undefined, preset),
+      startDialogue: (dialogueAssetId) => {
+        this.startDialogue(project, dialogueAssetId);
+      },
     };
   }
 
@@ -226,16 +383,54 @@ export class GameplayRuntime {
         }
         break;
       }
+      case 'SPAWN_PARTICLE_BURST': {
+        const presetVal = rule.actionValue.trim() as ParticlePreset | '';
+        this.hooks.onSpawnParticleBurst?.(
+          target.id,
+          undefined,
+          presetVal || undefined
+        );
+        break;
+      }
+      case 'ADD_SCORE': {
+        const delta = parseFloat(rule.actionValue) || 10;
+        const hud = this.ensureHud(project);
+        hud.scoreValue += delta;
+        this.hooks.onPlayRetroSfx?.('coin');
+        this.emitUiIfChanged(project);
+        break;
+      }
+      case 'MODIFY_HP': {
+        const delta = parseFloat(rule.actionValue) || -10;
+        const hud = this.ensureHud(project);
+        hud.hpCurrent = Math.max(0, Math.min(hud.hpMax, hud.hpCurrent + delta));
+        this.emitUiIfChanged(project);
+        break;
+      }
+      case 'START_DIALOGUE': {
+        if (rule.actionValue) {
+          this.startDialogue(project, rule.actionValue);
+        }
+        break;
+      }
+      case 'PLAY_SFX': {
+        const sfx = (rule.actionValue.trim() || 'checkpoint') as RetroSfxName;
+        this.hooks.onPlayRetroSfx?.(sfx);
+        break;
+      }
       case 'PLAY_AUDIO': {
-        const audioComp = target.components.find((c) => c.type === 'AudioSource');
+        const audioComp = target.components.find(
+          (c): c is AudioSourceComponent => c.type === 'AudioSource'
+        );
         if (audioComp && audioComp.assetId) {
           this.hooks.onPlayAudio?.(
             audioComp.assetId,
             audioComp.volume,
-            audioComp.loop
+            audioComp.loop,
+            audioComp.channel
           );
         } else if (rule.actionValue && project.assets[rule.actionValue]) {
-          this.hooks.onPlayAudio?.(rule.actionValue, 0.8, false);
+          this.hooks.onPlayAudio?.(rule.actionValue, 0.8, false, 'sfx');
         }
         break;
       }
@@ -286,13 +481,17 @@ export class GameplayRuntime {
     const scene = getActiveScene(project);
     const entities = Object.values(scene.entities);
 
-    // 1. One-time onStart hooks
+    // 1. One-time onStart hooks & AudioSource playOnStart
     if (!this.started) {
       this.started = true;
+      this.emitUiIfChanged(project);
       for (const entity of entities) {
         if (!entity.visible) continue;
         this.fireEventRules(project, scene, entity, 'onStart');
         for (const comp of entity.components) {
+          if (comp.type === 'AudioSource' && comp.enabled && comp.playOnStart && comp.assetId) {
+            this.hooks.onPlayAudio?.(comp.assetId, comp.volume, comp.loop, comp.channel);
+          }
           if (comp.type === 'Script' && comp.enabled) {
             const compiled = this.getOrCompileScript(comp);
             try {
@@ -309,6 +508,25 @@ export class GameplayRuntime {
           }
         }
       }
+    }
+
+    // If Dialogue Box is open, let Space / Enter / KeyE advance dialogue (unless choices are shown)
+    if (this.activeDialogue) {
+      const hasChoices =
+        Array.isArray(this.activeDialogue.node.choices) &&
+        this.activeDialogue.node.choices.length > 0;
+      if (
+        !hasChoices &&
+        (input.keysPressedThisFrame.has('Space') ||
+          input.keysPressedThisFrame.has('Enter') ||
+          input.keysPressedThisFrame.has('KeyE'))
+      ) {
+        this.advanceDialogue(project);
+      } else if (input.keysPressedThisFrame.has('Escape')) {
+        this.closeDialogue(project);
+      }
+      this.emitUiIfChanged(project);
+      return;
     }
 
     // 2. Character Controllers & RigidBodies
@@ -351,8 +569,9 @@ export class GameplayRuntime {
       }
     }
 
-    // 3. Trigger Volume Detection (Enter / Exit)
+    // 3. Trigger Volume Detection (Enter / Exit + DialogueTrigger prompts)
     const { triggers } = collectSceneColliders(scene);
+    let nextInteractPrompt: string | null = null;
     if (triggers.length > 0) {
       for (const actor of entities) {
         if (!actor.visible) continue;
@@ -371,8 +590,13 @@ export class GameplayRuntime {
           if (trig.entityId === actor.id) continue;
           if (aabbIntersects(actorBox, trig)) {
             nowInside.add(trig.entityId);
+            const triggerEntity = scene.entities[trig.entityId];
+            const dlgComp = triggerEntity?.components.find(
+              (c): c is DialogueTriggerComponent =>
+                c.type === 'DialogueTrigger' && c.enabled && Boolean(c.dialogueAssetId)
+            );
+
             if (!sim.activeTriggers.has(trig.entityId)) {
-              const triggerEntity = scene.entities[trig.entityId];
               this.fireEventRules(project, scene, actor, 'onTriggerEnter', trig.entityId);
               if (triggerEntity) {
                 this.fireEventRules(project, scene, triggerEntity, 'onTriggerEnter', actor.id);
@@ -380,6 +604,16 @@ export class GameplayRuntime {
               this.invokeScriptTrigger(project, scene, actor, input, 'onTriggerEnter', trig.entityId);
               if (triggerEntity) {
                 this.invokeScriptTrigger(project, scene, triggerEntity, input, 'onTriggerEnter', actor.id);
+              }
+              if (dlgComp && dlgComp.autoTriggerOnEnter && dlgComp.dialogueAssetId) {
+                this.startDialogue(project, dlgComp.dialogueAssetId);
+              }
+            }
+
+            if (dlgComp && dlgComp.dialogueAssetId && !this.activeDialogue) {
+              nextInteractPrompt = dlgComp.promptText || 'Press [E] to Talk';
+              if (input.keysPressedThisFrame.has(dlgComp.interactKey || 'KeyE')) {
+                this.startDialogue(project, dlgComp.dialogueAssetId);
               }
             }
           }
@@ -402,6 +636,7 @@ export class GameplayRuntime {
         sim.activeTriggers = nowInside;
       }
     }
+    this.interactPrompt = nextInteractPrompt;
 
     // 4. Visual EventGraph (onUpdate, onKeyPress) & Scripts (onUpdate)
     for (const entity of entities) {
@@ -430,8 +665,9 @@ export class GameplayRuntime {
       }
     }
 
-    // 5. Camera Follow & Bounds
+    // 5. Camera Follow & Bounds + HUD sync
     this.stepCameraFollow(scene, dt);
+    this.emitUiIfChanged(project);
   }
 
   private invokeScriptTrigger(
@@ -486,6 +722,8 @@ export class GameplayRuntime {
 
     if (attackPressed && sim.attackTimerMs <= 0) {
       sim.attackTimerMs = Math.max(80, ctrl.attackDurationMs || 280);
+      this.hooks.onPlayRetroSfx?.('attack');
+      this.hooks.onSpawnParticleBurst?.(entity.id, 12, 'embers');
     }
     if (sim.attackTimerMs > 0) {
       sim.attackTimerMs = Math.max(0, sim.attackTimerMs - dt * 1000);
@@ -513,6 +751,8 @@ export class GameplayRuntime {
         sim.grounded = false;
         sim.coyoteTimerMs = 0;
         sim.jumpBufferMs = 0;
+        this.hooks.onPlayRetroSfx?.('jump');
+        this.hooks.onSpawnParticleBurst?.(entity.id, 10, 'dust');
       }
 
       sim.velocity[1] += ctrl.gravity * dt;
@@ -574,6 +814,8 @@ export class GameplayRuntime {
         sim.grounded = false;
         sim.coyoteTimerMs = 0;
         sim.jumpBufferMs = 0;
+        this.hooks.onPlayRetroSfx?.('jump');
+        this.hooks.onSpawnParticleBurst?.(entity.id, 10, 'dust');
       }
 
       sim.velocity[1] += ctrl.gravity * dt;

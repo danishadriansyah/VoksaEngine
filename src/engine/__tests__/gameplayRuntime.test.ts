@@ -34,11 +34,12 @@ describe('Phase 2 Physics, Tilemap Auto-Colliders & GameplayRuntime', () => {
     const scene = getActiveScene(project);
     const { solids, triggers } = collectSceneColliders(scene, 'ent_hero_sprite');
 
-    // Starter tilemap has >20 painted tiles + checkpoint trigger
+    // Starter tilemap has >20 painted tiles + Elder Shrine & Checkpoint triggers
     const tilemapColliders = solids.filter((s) => s.source === 'tilemap');
     expect(tilemapColliders.length).toBeGreaterThan(20);
-    expect(triggers.length).toBe(1);
-    expect(triggers[0].entityId).toBe('ent_arcane_checkpoint');
+    expect(triggers.length).toBe(2);
+    expect(triggers.map((t) => t.entityId)).toContain('ent_arcane_checkpoint');
+    expect(triggers.map((t) => t.entityId)).toContain('ent_elder_shrine');
   });
 
   it('runs platformer gravity, landing, WASD walk, jump, flipX, and attack tag binding', () => {
@@ -100,11 +101,15 @@ describe('Phase 2 Physics, Tilemap Auto-Colliders & GameplayRuntime', () => {
     expect(hero.transform.position[1]).toBeCloseTo(3 + Math.SQRT2, 2);
   });
 
-  it('fires Visual EventGraph rules when player enters a Trigger volume', () => {
+  it('fires Visual EventGraph rules (Light, Score, VFX burst, SFX) on Trigger enter', () => {
     const project = cloneProject(createStarterProject());
     const logs: string[] = [];
+    const sfxPlayed: string[] = [];
+    const bursts: string[] = [];
     const runtime = new GameplayRuntime({
       onLog: (_lvl, _src, msg) => logs.push(msg),
+      onPlayRetroSfx: (kind) => sfxPlayed.push(kind),
+      onSpawnParticleBurst: (entityId) => bursts.push(entityId),
     });
 
     const scene = getActiveScene(project);
@@ -121,7 +126,54 @@ describe('Phase 2 Physics, Tilemap Auto-Colliders & GameplayRuntime', () => {
     runtime.step(project, makeInput(), 1 / 60);
 
     expect(lightComp.intensity).toBe(12);
+    expect(project.hud?.scoreValue).toBe(100);
+    expect(bursts).toContain('ent_arcane_checkpoint');
+    expect(sfxPlayed).toContain('checkpoint');
     expect(logs.some((m) => m.includes('Checkpoint Reached'))).toBe(true);
+  });
+
+  it('opens NPC Dialogue on interact key and applies branching choice rewards to HUD', () => {
+    const project = cloneProject(createStarterProject());
+    let latestPrompt: string | null = null;
+    let latestSpeaker: string | null = null;
+
+    const runtime = new GameplayRuntime({
+      onUiChange: (ui) => {
+        latestPrompt = ui.interactPrompt;
+        latestSpeaker = ui.activeDialogue?.node.speaker ?? null;
+      },
+    });
+
+    const scene = getActiveScene(project);
+    const hero = scene.entities['ent_hero_sprite'];
+    // Stand next to Elder Shrine at (-2.4, 0, -0.2)
+    hero.transform.position = [-2.4, 0, 0];
+    runtime.step(project, makeInput(), 1 / 60);
+    expect(latestPrompt).toContain('Press [E]');
+
+    // Press E to open dialogue
+    runtime.step(project, makeInput(['KeyE'], ['KeyE']), 1 / 60);
+    expect(latestSpeaker).toBe('Sanctum Elder');
+
+    // Advance from start node to choice node
+    runtime.advanceDialogue(project);
+    // Pick '+50 Ember Score' choice
+    runtime.advanceDialogue(project, 'ch_ember');
+    expect(project.hud?.scoreValue).toBe(50);
+  });
+
+  it('supports undoable UPDATE_HUD, UPDATE_ASSET (Dialogue), and Scene Fog commands', () => {
+    const base = createStarterProject();
+    const res = executeSceneCommands(base, [
+      { type: 'UPDATE_HUD', patch: { hpCurrent: 42, scoreLabel: 'GOLD' } },
+      { type: 'UPDATE_SCENE', patch: { fogEnabled: true, fogNear: 5, fogFar: 20 } },
+      { type: 'UPDATE_ASSET', assetId: 'asset_dlg_elder', patch: { name: 'Elder V2' } },
+    ]);
+    expect(res.changed).toBe(true);
+    expect(res.project.hud?.hpCurrent).toBe(42);
+    expect(res.project.hud?.scoreLabel).toBe('GOLD');
+    expect(getActiveScene(res.project).fogNear).toBe(5);
+    expect(res.project.assets['asset_dlg_elder'].name).toBe('Elder V2');
   });
 
   it('transpiles and executes TypeScript ScriptComponent hooks inside GameplayRuntime', () => {

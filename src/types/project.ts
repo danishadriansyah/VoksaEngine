@@ -44,7 +44,7 @@ export interface VoksaSpritesheetMetadata {
   tags: VoksaSpritesheetTag[];
 }
 
-export type AssetKind = 'spritesheet' | 'texture' | 'model3d' | 'audio';
+export type AssetKind = 'spritesheet' | 'texture' | 'model3d' | 'audio' | 'dialogue';
 
 interface BaseAssetRecord {
   id: string;
@@ -81,11 +81,34 @@ export interface AudioAsset extends BaseAssetRecord {
   mimeType: string;
 }
 
+export interface DialogueChoice {
+  id: string;
+  label: string;
+  nextNodeId: string | null;
+  scoreDelta?: number;
+  hpDelta?: number;
+}
+
+export interface DialogueNode {
+  id: string;
+  speaker: string;
+  text: string;
+  nextNodeId: string | null;
+  choices?: DialogueChoice[];
+}
+
+export interface DialogueAsset extends BaseAssetRecord {
+  kind: 'dialogue';
+  startNodeId: string;
+  nodes: DialogueNode[];
+}
+
 export type AssetRecord =
   | SpritesheetAsset
   | TextureAsset
   | Model3DAsset
-  | AudioAsset;
+  | AudioAsset
+  | DialogueAsset;
 
 export type EntityPreset =
   | 'empty'
@@ -96,6 +119,8 @@ export type EntityPreset =
   | 'camera'
   | 'directionalLight'
   | 'pointLight'
+  | 'particle'
+  | 'dialogueNpc'
   | 'trigger';
 
 export interface EntityNode {
@@ -116,8 +141,34 @@ export interface Scene {
   backgroundColor: string;
   ambientLightColor: string;
   ambientLightIntensity: number;
+  fogEnabled?: boolean;
+  fogColor?: string;
+  fogNear?: number;
+  fogFar?: number;
   rootIds: string[];
   entities: Record<string, EntityNode>;
+}
+
+export interface HudConfig {
+  enabled: boolean;
+  showHpBar: boolean;
+  hpLabel: string;
+  hpCurrent: number;
+  hpMax: number;
+  hpColor: string;
+  showScore: boolean;
+  scoreLabel: string;
+  scoreValue: number;
+  showControlsHint: boolean;
+  bannerText: string;
+}
+
+export interface AudioMixerSettings {
+  masterVolume: number;
+  bgmVolume: number;
+  sfxVolume: number;
+  muted: boolean;
+  retroSfxEnabled: boolean;
 }
 
 export interface ProjectSettings {
@@ -129,6 +180,7 @@ export interface ProjectSettings {
   showGrid: boolean;
   showAxes: boolean;
   gravity: number;
+  audioMixer?: AudioMixerSettings;
 }
 
 export interface VoksaProject {
@@ -139,4 +191,5 @@ export interface VoksaProject {
   scenes: Scene[];
   assets: Record<string, AssetRecord>;
   settings: ProjectSettings;
+  hud?: HudConfig;
 }

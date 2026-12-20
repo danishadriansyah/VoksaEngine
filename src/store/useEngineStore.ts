@@ -9,12 +9,13 @@ import {
   loadProjectFromIndexedDb,
   saveProjectToIndexedDb,
 } from '../engine/projectSerializer';
+import type { RuntimeUiSnapshot } from '../runtime/GameplayRuntime';
 import type { PlayState, TileBrushConfig } from '../runtime/SceneViewportRuntime';
 import type { SceneCommand, SceneCommandResult } from '../types/commands';
 import type { CameraMode, GizmoMode, VoksaProject } from '../types/project';
 import { useConsoleStore } from './useConsoleStore';
 
-export type BottomDockTab = 'assets' | 'tilemap' | 'console';
+export type BottomDockTab = 'assets' | 'tilemap' | 'audio' | 'console';
 
 const MAX_UNDO_HISTORY = 80;
 let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -32,9 +33,12 @@ interface EngineStoreState {
   past: VoksaProject[];
   future: VoksaProject[];
   selectedEntityId: string | null;
+  selectedAssetId: string | null;
   gizmoMode: GizmoMode;
   tileBrush: TileBrushConfig;
   playState: PlayState;
+  runtimeUi: RuntimeUiSnapshot | null;
+  hudPreviewInEditor: boolean;
   stepSignal: number;
   focusSignal: number;
   bottomTab: BottomDockTab;
@@ -45,10 +49,13 @@ interface EngineStoreState {
   undo: () => void;
   redo: () => void;
   selectEntity: (entityId: string | null) => void;
+  selectAsset: (assetId: string | null) => void;
   setGizmoMode: (mode: GizmoMode) => void;
   setTileBrush: (patch: Partial<TileBrushConfig>) => void;
   setCameraMode: (mode: CameraMode) => void;
   setBottomTab: (tab: BottomDockTab) => void;
+  setRuntimeUi: (ui: RuntimeUiSnapshot | null) => void;
+  toggleHudPreview: () => void;
   toggleAiDrawer: () => void;
   setStats: (stats: { fps: number; entities: number; drawCalls: number }) => void;
   triggerFocus: () => void;
@@ -71,6 +78,7 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
   past: [],
   future: [],
   selectedEntityId: 'ent_hero_sprite',
+  selectedAssetId: null,
   gizmoMode: 'translate',
   tileBrush: {
     active: false,
@@ -79,6 +87,8 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
     layer: 0,
   },
   playState: 'stopped',
+  runtimeUi: null,
+  hudPreviewInEditor: false,
   stepSignal: 0,
   focusSignal: 0,
   bottomTab: 'assets',
@@ -172,7 +182,11 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
     useConsoleStore.getState().log('info', 'History', 'Redo applied.');
   },
 
-  selectEntity: (entityId) => set({ selectedEntityId: entityId }),
+  selectEntity: (entityId) =>
+    set({ selectedEntityId: entityId, selectedAssetId: null }),
+
+  selectAsset: (assetId) =>
+    set({ selectedAssetId: assetId, selectedEntityId: null }),
 
   setGizmoMode: (mode) =>
     set((s) => ({
@@ -194,6 +208,10 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
 
   setBottomTab: (tab) => set({ bottomTab: tab }),
 
+  setRuntimeUi: (ui) => set({ runtimeUi: ui }),
+
+  toggleHudPreview: () => set((s) => ({ hudPreviewInEditor: !s.hudPreviewInEditor })),
+
   toggleAiDrawer: () => set((s) => ({ aiDrawerOpen: !s.aiDrawerOpen })),
 
   setStats: (stats) => set({ stats }),
@@ -202,6 +220,9 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
 
   play: () => {
     const state = get();
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     if (state.playState === 'playing') return;
     if (state.playState === 'paused') {
       set({ playState: 'playing' });
@@ -212,11 +233,12 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
     set((s) => ({
       runtimeProject: cloned,
       playState: 'playing',
+      runtimeUi: null,
       tileBrush: { ...s.tileBrush, active: false },
     }));
     useConsoleStore
       .getState()
-      .log('info', 'Runtime', 'Entered isolated Play Mode (editor scene snapshot locked).');
+      .log('info', 'Runtime', 'Entered isolated Play Mode — use WASD/Arrows, Space to jump, J to attack, E to talk.');
   },
 
   pause: () => {
@@ -235,6 +257,7 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
     if (state.playState === 'stopped') return;
     set({
       runtimeProject: null,
+      runtimeUi: null,
       playState: 'stopped',
     });
     useConsoleStore

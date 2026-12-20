@@ -8,6 +8,7 @@ import type {
   CameraMode,
   EntityNode,
   EntityPreset,
+  HudConfig,
   ProjectSettings,
   Scene,
   Transform,
@@ -50,6 +51,29 @@ export function createDefaultSettings(): ProjectSettings {
     showGrid: true,
     showAxes: true,
     gravity: -20,
+    audioMixer: {
+      masterVolume: 0.85,
+      bgmVolume: 0.55,
+      sfxVolume: 0.8,
+      muted: false,
+      retroSfxEnabled: true,
+    },
+  };
+}
+
+export function createDefaultHud(): HudConfig {
+  return {
+    enabled: true,
+    showHpBar: true,
+    hpLabel: 'HP',
+    hpCurrent: 100,
+    hpMax: 100,
+    hpColor: '#4ade80',
+    showScore: true,
+    scoreLabel: 'EMBER',
+    scoreValue: 0,
+    showControlsHint: true,
+    bannerText: '',
   };
 }
 
@@ -189,11 +213,41 @@ export function createDefaultComponent(
         ],
         ...overrides,
       } as EntityComponent;
+    case 'ParticleEmitter':
+      return {
+        ...base,
+        type: 'ParticleEmitter',
+        preset: 'embers',
+        playing: true,
+        loop: true,
+        emitRate: 14,
+        burstCount: 16,
+        lifetime: 1.1,
+        speed: 2.2,
+        spread: 0.8,
+        gravity: 0.6,
+        startSize: 0.14,
+        endSize: 0.02,
+        startColor: '#ffb692',
+        endColor: '#e07a42',
+        ...overrides,
+      } as EntityComponent;
+    case 'DialogueTrigger':
+      return {
+        ...base,
+        type: 'DialogueTrigger',
+        dialogueAssetId: null,
+        interactKey: 'KeyE',
+        autoTriggerOnEnter: false,
+        promptText: 'Press [E] to Talk',
+        ...overrides,
+      } as EntityComponent;
     case 'AudioSource':
       return {
         ...base,
         type: 'AudioSource',
         assetId: null,
+        channel: 'sfx',
         volume: 0.8,
         loop: false,
         playOnStart: false,
@@ -288,6 +342,37 @@ export function createComponentsForPreset(
           intensity: 3.0,
           distance: 12,
           castShadow: false,
+          flicker: false,
+          flickerSpeed: 6,
+          flickerAmount: 0.25,
+        }),
+      ];
+    case 'particle':
+      return [
+        createDefaultComponent('ParticleEmitter', {
+          preset: 'embers',
+        }),
+      ];
+    case 'dialogueNpc':
+      return [
+        createDefaultComponent('MeshRenderer', {
+          source: 'primitive',
+          primitive: 'cylinder',
+          color: '#2d5c6b',
+          roughness: 0.5,
+          metalness: 0.3,
+        }),
+        createDefaultComponent('Collider', {
+          shape: 'box',
+          size: [2.0, 2.0, 2.0],
+          offset: [0, 0.5, 0],
+          isTrigger: true,
+        }),
+        createDefaultComponent('DialogueTrigger', {
+          dialogueAssetId: assetId ?? null,
+          interactKey: 'KeyE',
+          autoTriggerOnEnter: false,
+          promptText: 'Press [E] to Talk',
         }),
       ];
     case 'trigger':
@@ -642,6 +727,23 @@ export function executeSceneCommands(
         break;
       }
 
+      case 'UPDATE_ASSET': {
+        const existing = next.assets[cmd.assetId];
+        if (!existing) {
+          errors.push(`Asset '${cmd.assetId}' not found.`);
+          break;
+        }
+        const safePatch = { ...cmd.patch };
+        delete safePatch.id;
+        delete safePatch.kind;
+        next.assets[cmd.assetId] = {
+          ...existing,
+          ...safePatch,
+        } as typeof existing;
+        changed = true;
+        break;
+      }
+
       case 'DELETE_ASSET': {
         if (!next.assets[cmd.assetId]) {
           errors.push(`Asset '${cmd.assetId}' not found.`);
@@ -729,6 +831,31 @@ export function executeSceneCommands(
           );
           changed = true;
         }
+        if (typeof cmd.patch.fogEnabled === 'boolean') {
+          targetScene.fogEnabled = cmd.patch.fogEnabled;
+          changed = true;
+        }
+        if (typeof cmd.patch.fogColor === 'string') {
+          targetScene.fogColor = cmd.patch.fogColor;
+          changed = true;
+        }
+        if (typeof cmd.patch.fogNear === 'number') {
+          targetScene.fogNear = Math.max(0.1, cmd.patch.fogNear);
+          changed = true;
+        }
+        if (typeof cmd.patch.fogFar === 'number') {
+          targetScene.fogFar = Math.max(1, cmd.patch.fogFar);
+          changed = true;
+        }
+        break;
+      }
+
+      case 'UPDATE_HUD': {
+        next.hud = {
+          ...(next.hud ?? createDefaultHud()),
+          ...cmd.patch,
+        };
+        changed = true;
         break;
       }
 
