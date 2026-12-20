@@ -1,10 +1,14 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { AICopilotDrawer } from './components/AICopilotDrawer';
+import { AISettingsModal } from './components/AISettingsModal';
 import { BottomDock } from './components/BottomDock';
+import { ExportGameModal } from './components/ExportGameModal';
 import { HierarchyPanel } from './components/HierarchyPanel';
 import { InspectorPanel } from './components/InspectorPanel';
 import { TopHeaderBar } from './components/TopHeaderBar';
 import { ViewportCanvas } from './components/ViewportCanvas';
+import { mcpSceneBridge } from './engine/mcpSceneBridge';
+import { useAIStore } from './store/useAIStore';
 import { useEngineStore } from './store/useEngineStore';
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -20,9 +24,17 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 export function App() {
   const hydrateFromAutosave = useEngineStore((s) => s.hydrateFromAutosave);
+  const [exportOpen, setExportOpen] = useState(false);
 
   useEffect(() => {
     void hydrateFromAutosave();
+    const ai = useAIStore.getState().settings;
+    if (ai.mode === 'mcp' && ai.mcpAutoReconnect && ai.mcpWsUrl.trim()) {
+      mcpSceneBridge.connect();
+    }
+    return () => {
+      mcpSceneBridge.disconnect();
+    };
   }, [hydrateFromAutosave]);
 
   useEffect(() => {
@@ -93,7 +105,7 @@ export function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#121318] text-[#e3e2e8] overflow-hidden">
-      <TopHeaderBar />
+      <TopHeaderBar onOpenExport={() => setExportOpen(true)} />
 
       <div className="flex-1 flex min-h-0 min-w-0">
         <HierarchyPanel />
@@ -106,6 +118,9 @@ export function App() {
         <InspectorPanel />
         <AICopilotDrawer />
       </div>
+
+      <AISettingsModal />
+      <ExportGameModal open={exportOpen} onClose={() => setExportOpen(false)} />
     </div>
   );
 }

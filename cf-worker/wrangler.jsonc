@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "voksa-engine-mcp-bridge",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-04-07",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "VOKSA_ENGINE_BRIDGE",
+        "class_name": "VoksaEngineBridgeDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "VoksaEngineBridgeDO"
+      ]
+    }
+  ]
+}

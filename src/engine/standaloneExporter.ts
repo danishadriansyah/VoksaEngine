@@ -1,0 +1,720 @@
+import JSZip from 'jszip';
+import { BUILTIN_TILE_PALETTE } from './tilePalette';
+import type { VoksaProject } from '../types/project';
+
+export interface StandaloneExportOptions {
+  title?: string;
+  showRestartButton?: boolean;
+  showControlsBar?: boolean;
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function sanitizeZipName(name: string): string {
+  return (
+    name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'voksa_game'
+  );
+}
+
+export function generateStandaloneIndexHtml(
+  project: VoksaProject,
+  options: StandaloneExportOptions = {}
+): string {
+  const title = escapeHtml(options.title?.trim() || project.name || 'Voksa Game');
+  const showRestart = options.showRestartButton !== false;
+  const showControls = options.showControlsBar !== false;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${title}</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.174.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.174.0/examples/jsm/"
+    }
+  }
+  </script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0d0e13; color: #e3e2e8; font-family: system-ui, -apple-system, sans-serif; user-select: none; }
+    #stage { position: fixed; inset: 0; }
+    #hud { position: fixed; inset: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: 14px; z-index: 10; }
+    .hud-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .panel { background: rgba(18,19,24,0.88); border: 1px solid #2f3035; border-radius: 8px; padding: 8px 12px; backdrop-filter: blur(6px); }
+    .hp-wrap { min-width: 190px; }
+    .hp-row { display: flex; justify-content: space-between; font: 700 11px ui-monospace, monospace; margin-bottom: 5px; }
+    .hp-track { height: 8px; background: #0d0e13; border: 1px solid #2f3035; border-radius: 99px; overflow: hidden; }
+    .hp-fill { height: 100%; background: #4ade80; transition: width 160ms ease; }
+    .score-val { font: 700 13px ui-monospace, monospace; color: #ffb692; }
+    .top-actions { display: flex; gap: 6px; pointer-events: auto; }
+    .btn { background: #1e1f24; color: #e3e2e8; border: 1px solid #3f4149; border-radius: 6px; padding: 5px 10px; font: 600 11px ui-monospace, monospace; cursor: pointer; }
+    .btn:hover { background: #e07a42; color: #1a0a00; border-color: #ffb692; }
+    .hud-bottom { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+    #prompt { display: none; padding: 6px 14px; border-radius: 99px; background: rgba(0,78,90,0.95); border: 1px solid #5cd6ed; font: 600 12px ui-monospace, monospace; color: #fff; }
+    #dialogue { display: none; width: min(600px, 94vw); background: rgba(18,19,24,0.96); border: 2px solid #e07a42; border-radius: 10px; padding: 14px; pointer-events: auto; }
+    #dlg-speaker { font: 700 12px system-ui, sans-serif; text-transform: uppercase; letter-spacing: 0.08em; color: #ffb692; margin-bottom: 6px; }
+    #dlg-text { font-size: 13px; line-height: 1.5; min-height: 36px; color: #e3e2e8; }
+    #dlg-choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    #controls { font: 500 11px ui-monospace, monospace; color: #b4b3bc; background: rgba(18,19,24,0.8); border: 1px solid #2f3035; padding: 4px 10px; border-radius: 6px; }
+    #banner { display: none; background: rgba(61,45,37,0.92); border: 1px solid #e07a42; color: #ffb692; padding: 6px 14px; border-radius: 6px; font: 700 12px system-ui, sans-serif; }
+  </style>
+</head>
+<body>
+  <div id="stage"></div>
+  <div id="hud">
+    <div class="hud-top">
+      <div id="hp-panel" class="panel hp-wrap">
+        <div class="hp-row"><span id="hp-label">HP</span><span id="hp-nums">100 / 100</span></div>
+        <div class="hp-track"><div id="hp-fill" class="hp-fill" style="width:100%"></div></div>
+      </div>
+      <div id="banner"></div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <div id="score-panel" class="panel"><span id="score-label" style="font:600 11px ui-monospace,monospace;color:#76767d;margin-right:6px;">SCORE</span><span id="score-val" class="score-val">0</span></div>
+        <div class="top-actions">
+          <button id="btn-mute" class="btn" type="button">SFX: ON</button>
+          ${showRestart ? '<button id="btn-restart" class="btn" type="button">Restart</button>' : ''}
+        </div>
+      </div>
+    </div>
+    <div class="hud-bottom">
+      <div id="prompt"></div>
+      <div id="dialogue">
+        <div id="dlg-speaker"></div>
+        <div id="dlg-text"></div>
+        <div id="dlg-choices"></div>
+      </div>
+      ${showControls ? '<div id="controls">WASD / Arrows: Move · Space / W: Jump · J: Attack · E: Talk · Powered by Voksa Engine</div>' : ''}
+    </div>
+  </div>
+  <script src="./game-data.js"></script>
+  <script type="module" src="./runtime.js"></script>
+</body>
+</html>
+`;
+}
+
+export function generateStandaloneRuntimeJs(): string {
+  const paletteJson = JSON.stringify(BUILTIN_TILE_PALETTE);
+  return `// Voksa Engine Standalone HTML5 Game Runtime (itch.io / Netlify ready)
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const BUILTIN_TILES = ${paletteJson};
+const DEG2RAD = Math.PI / 180;
+const EPS = 0.0005;
+
+function cloneProject(p) { return JSON.parse(JSON.stringify(p)); }
+function getActiveScene(p) { return p.scenes.find((s) => s.id === p.activeSceneId) || p.scenes[0]; }
+function parseTileKey(k) {
+  const pts = k.split(',').map(Number);
+  return pts.length >= 2 && pts.every(Number.isFinite) ? [Math.trunc(pts[0]), Math.trunc(pts[1]), Math.trunc(pts[2] || 0)] : null;
+}
+
+class RetroAudio {
+  constructor(settings) {
+    this.ctx = null;
+    this.els = new Set();
+    this.settings = Object.assign({ masterVolume: 0.85, bgmVolume: 0.55, sfxVolume: 0.8, muted: false, retroSfxEnabled: true }, settings || {});
+  }
+  vol(base, ch) {
+    if (this.settings.muted) return 0;
+    return Math.max(0, Math.min(1, base * (ch === 'bgm' ? this.settings.bgmVolume : this.settings.sfxVolume) * this.settings.masterVolume));
+  }
+  playClip(dataUrl, opts = {}) {
+    const a = new Audio(dataUrl);
+    a.loop = Boolean(opts.loop);
+    a.volume = this.vol(opts.volume ?? 0.8, opts.channel || 'sfx');
+    this.els.add(a);
+    a.addEventListener('ended', () => { if (!a.loop) this.els.delete(a); });
+    a.play().catch(() => this.els.delete(a));
+  }
+  playSfx(kind) {
+    if (this.settings.muted || !this.settings.retroSfxEnabled) return;
+    const g = this.vol(0.32, 'sfx');
+    if (g <= 0.001) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!this.ctx) this.ctx = new AC();
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    const now = this.ctx.currentTime;
+    const tone = (type, f0, f1, off, dur, scale = 1) => {
+      const o = this.ctx.createOscillator(), gn = this.ctx.createGain();
+      o.type = type; o.frequency.setValueAtTime(f0, now + off);
+      if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), now + off + dur);
+      gn.gain.setValueAtTime(g * scale, now + off);
+      gn.gain.exponentialRampToValueAtTime(0.001, now + off + dur);
+      o.connect(gn).connect(this.ctx.destination);
+      o.start(now + off); o.stop(now + off + dur + 0.01);
+    };
+    if (kind === 'jump') tone('square', 220, 560, 0, 0.11, 0.7);
+    else if (kind === 'attack') tone('sawtooth', 460, 120, 0, 0.09, 0.8);
+    else if (kind === 'coin') { tone('square', 987, 987, 0, 0.06, 0.65); tone('square', 1318, 1318, 0.06, 0.12, 0.65); }
+    else if (kind === 'checkpoint') { tone('triangle', 523, 523, 0, 0.08, 0.85); tone('triangle', 659, 659, 0.08, 0.08, 0.85); tone('triangle', 784, 1046, 0.16, 0.16, 0.9); }
+    else if (kind === 'explosion') tone('sawtooth', 160, 40, 0, 0.24, 1.0);
+    else if (kind === 'dialogue') tone('square', 520, 480, 0, 0.035, 0.35);
+  }
+  stopAll() { for (const a of this.els) { a.pause(); a.currentTime = 0; } this.els.clear(); }
+}
+
+function stripTs(src) {
+  return src
+    .replace(/\\b(?:export\\s+)?interface\\s+\\w+[^{]*\\{[^}]*\\}/gm, '')
+    .replace(/\\b(?:export\\s+)?type\\s+\\w+\\s*=\\s*[^;\\n]+;?/gm, '')
+    .replace(/\\bexport\\s+(async\\s+)?function\\s+/g, '$1function ')
+    .replace(/\\bexport\\s+(const|let|var)\\s+/g, '$1 ')
+    .replace(/(\\bfunction\\s+\\w+\\s*\\([^)]*\\))\\s*:\\s*[A-Za-z0-9_<>\\[\\]|&\\s.?]+(?=\\s*\\{)/g, '$1')
+    .replace(/(\\bfunction\\s+\\w+\\s*\\()([^)]*)(\\))/g, (_, o, p, c) => o + p.split(',').map((x) => x.replace(/(\\??)\\s*:\\s*[A-Za-z0-9_<>\\[\\]|&\\s.?]+(?=$|\\s*=)/, '')).join(',') + c)
+    .replace(/\\b(const|let|var)\\s+(\\w+)\\s*:\\s*[A-Za-z0-9_<>\\[\\]|&\\s.?]+(?=\\s*=)/g, '$1 $2')
+    .replace(/\\s+as\\s+[A-Za-z0-9_<>\\[\\]|.]+/g, '');
+}
+
+function makeTileMat(tileId) {
+  const def = BUILTIN_TILES.find((t) => t.id === tileId) || BUILTIN_TILES[0];
+  const c = document.createElement('canvas'); c.width = 16; c.height = 16;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = def.baseColor; ctx.fillRect(0, 0, 16, 16);
+  ctx.fillStyle = def.accentColor; ctx.fillRect(0, 0, 16, 2); ctx.fillRect(0, 0, 2, 16);
+  ctx.fillStyle = def.trimColor; ctx.fillRect(0, 14, 16, 2); ctx.fillRect(14, 0, 2, 16);
+  const tex = new THREE.CanvasTexture(c);
+  tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, metalness: def.pattern === 'copper' ? 0.35 : 0.08 });
+}
+
+function bootGame(sourceProject) {
+  const stage = document.getElementById('stage');
+  stage.innerHTML = '';
+  const project = cloneProject(sourceProject);
+  const sceneData = getActiveScene(project);
+  const hud = project.hud || { enabled: true, showHpBar: true, hpLabel: 'HP', hpCurrent: 100, hpMax: 100, hpColor: '#4ade80', showScore: true, scoreLabel: 'SCORE', scoreValue: 0, bannerText: '' };
+  project.hud = hud;
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  stage.appendChild(renderer.domElement);
+
+  const threeScene = new THREE.Scene();
+  threeScene.background = new THREE.Color(sceneData.backgroundColor || '#0f1118');
+  if (sceneData.fogEnabled) threeScene.fog = new THREE.Fog(sceneData.fogColor || sceneData.backgroundColor, sceneData.fogNear ?? 12, sceneData.fogFar ?? 32);
+  threeScene.add(new THREE.AmbientLight(sceneData.ambientLightColor || '#8d9ec4', sceneData.ambientLightIntensity ?? 0.68));
+
+  const fallbackCam = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 200);
+  fallbackCam.position.set(0, 3.5, 8.5);
+  fallbackCam.lookAt(0, 0.5, 0);
+
+  const audio = new RetroAudio(project.settings?.audioMixer);
+  const gltfLoader = new GLTFLoader();
+  const tileMats = new Map();
+  const records = new Map();
+  const simStates = new Map();
+  const keysDown = new Set();
+  const keysPressed = new Set();
+  let activeDialogue = null;
+  let interactPrompt = null;
+  let mainCamObj = null;
+
+  const getSim = (id) => {
+    if (!simStates.has(id)) simStates.set(id, { vel: [0, 0, 0], grounded: false, coyote: 0, jbuf: 0, atk: 0, dir: 'right', triggers: new Set() });
+    return simStates.get(id);
+  };
+
+  for (const ent of Object.values(sceneData.entities)) {
+    const group = new THREE.Group();
+    group.position.set(...ent.transform.position);
+    group.rotation.set(ent.transform.rotation[0] * DEG2RAD, ent.transform.rotation[1] * DEG2RAD, ent.transform.rotation[2] * DEG2RAD);
+    group.scale.set(...ent.transform.scale);
+    group.visible = ent.visible;
+    const rec = { group, sprites: [], lights: [], particles: [] };
+    records.set(ent.id, rec);
+
+    for (const c of ent.components) {
+      if (!c.enabled) continue;
+      if (c.type === 'SpriteRenderer') {
+        const asset = c.assetId ? project.assets[c.assetId] : null;
+        const ppu = Math.max(1, c.pixelsPerUnit || 32);
+        const w = asset?.kind === 'spritesheet' ? asset.metadata.meta.tileWidth / ppu : 1;
+        const h = asset?.kind === 'spritesheet' ? asset.metadata.meta.tileHeight / ppu : 1;
+        const geom = new THREE.PlaneGeometry(w, h);
+        if (c.pivotY === 'bottom') geom.translate(0, h / 2, 0);
+        const mat = c.lit ? new THREE.MeshStandardMaterial({ color: c.tint || '#fff', roughness: 0.9, alphaTest: 0.5, side: THREE.DoubleSide }) : new THREE.MeshBasicMaterial({ color: c.tint || '#fff', alphaTest: 0.5, side: THREE.DoubleSide });
+        const mesh = new THREE.Mesh(geom, mat);
+        mesh.castShadow = c.castShadow; mesh.receiveShadow = c.receiveShadow;
+        group.add(mesh);
+        const sp = { comp: c, asset, mesh, tex: null, frame: c.currentFrame || 0, elapsed: 0, lastTag: c.activeTag };
+        if (asset?.imageDataUrl) {
+          const img = new Image();
+          img.onload = () => {
+            const tex = new THREE.Texture(img);
+            tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
+            sp.tex = tex; mat.map = tex; mat.needsUpdate = true;
+            mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: tex, alphaTest: 0.5 });
+          };
+          img.src = asset.imageDataUrl;
+        }
+        rec.sprites.push(sp);
+      } else if (c.type === 'MeshRenderer') {
+        if (c.source === 'asset' && c.assetId && project.assets[c.assetId]?.kind === 'model3d') {
+          gltfLoader.load(project.assets[c.assetId].dataUrl, (gltf) => {
+            gltf.scene.traverse((ch) => { if (ch.isMesh) { ch.castShadow = c.castShadow; ch.receiveShadow = c.receiveShadow; } });
+            group.add(gltf.scene);
+          });
+        } else {
+          const g = c.primitive === 'sphere' ? new THREE.SphereGeometry(0.5, 20, 16) : c.primitive === 'cylinder' ? new THREE.CylinderGeometry(0.5, 0.5, 1, 18) : c.primitive === 'plane' ? new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2) : new THREE.BoxGeometry(1, 1, 1);
+          const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: c.color || '#6e7385', roughness: c.roughness ?? 0.8, metalness: c.metalness ?? 0.1 }));
+          m.castShadow = c.castShadow; m.receiveShadow = c.receiveShadow;
+          group.add(m);
+        }
+      } else if (c.type === 'Tilemap') {
+        const cell = Math.max(0.1, c.cellSize || 1);
+        const depth = c.mode === '3d' ? cell : Math.min(0.45, cell * 0.45);
+        const geom = new THREE.BoxGeometry(cell, cell, depth);
+        for (const [k, tid] of Object.entries(c.tiles || {})) {
+          const pts = parseTileKey(k); if (!pts || !tid) continue;
+          if (!tileMats.has(tid)) tileMats.set(tid, makeTileMat(tid));
+          const m = new THREE.Mesh(geom, tileMats.get(tid));
+          m.position.set(pts[0] * cell, pts[1] * cell, pts[2] * cell);
+          m.castShadow = true; m.receiveShadow = true;
+          group.add(m);
+        }
+      } else if (c.type === 'Light') {
+        const l = c.lightType === 'directional' ? new THREE.DirectionalLight(c.color, c.intensity) : c.lightType === 'hemisphere' ? new THREE.HemisphereLight(c.color, '#181a24', c.intensity) : new THREE.PointLight(c.color, c.intensity, c.distance || 12);
+        if (l.isDirectionalLight && c.castShadow) {
+          l.castShadow = true; l.shadow.mapSize.set(2048, 2048);
+          const d = 12; l.shadow.camera.left = -d; l.shadow.camera.right = d; l.shadow.camera.top = d; l.shadow.camera.bottom = -d;
+        }
+        group.add(l);
+        rec.lights.push({ comp: c, light: l });
+      } else if (c.type === 'Camera') {
+        const aspect = window.innerWidth / window.innerHeight;
+        const cam = c.projection === 'orthographic' ? new THREE.OrthographicCamera(-c.orthoSize * aspect, c.orthoSize * aspect, c.orthoSize, -c.orthoSize, c.near, c.far) : new THREE.PerspectiveCamera(c.fov || 45, aspect, c.near || 0.1, c.far || 120);
+        group.add(cam);
+        if (c.isMain) mainCamObj = cam;
+      } else if (c.type === 'ParticleEmitter') {
+        const maxP = 90;
+        const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: c.startColor || '#ffb692' }), maxP);
+        inst.frustumCulled = false;
+        const dummy = new THREE.Object3D();
+        const slots = Array.from({ length: maxP }, (_, idx) => { dummy.scale.set(0, 0, 0); dummy.updateMatrix(); inst.setMatrixAt(idx, dummy.matrix); return { active: false, age: 0, life: 1, px: 0, py: 0, pz: 0, vx: 0, vy: 0, vz: 0 }; });
+        group.add(inst);
+        rec.particles.push({ comp: c, inst, slots, acc: 0, dummy });
+      }
+    }
+  }
+
+  for (const ent of Object.values(sceneData.entities)) {
+    const rec = records.get(ent.id);
+    const parent = ent.parentId && records.get(ent.parentId) ? records.get(ent.parentId).group : threeScene;
+    parent.add(rec.group);
+  }
+
+  const spawnBurst = (entityId, count = 16) => {
+    const rec = records.get(entityId);
+    if (!rec) return;
+    for (const p of rec.particles) {
+      let n = 0;
+      for (const s of p.slots) {
+        if (s.active || n >= count) continue;
+        const th = Math.random() * Math.PI * 2, ph = Math.random() * (p.comp.spread || 1.4), spd = (p.comp.speed || 2.5) * (0.6 + Math.random() * 0.7);
+        s.active = true; s.age = 0; s.life = p.comp.lifetime || 0.6; s.px = 0; s.py = 0.1; s.pz = 0;
+        s.vx = Math.sin(ph) * Math.cos(th) * spd; s.vy = Math.cos(ph) * spd; s.vz = Math.sin(ph) * Math.sin(th) * spd * 0.5;
+        n++;
+      }
+    }
+  };
+
+  const renderHud = () => {
+    document.getElementById('hp-panel').style.display = hud.enabled && hud.showHpBar ? 'block' : 'none';
+    document.getElementById('score-panel').style.display = hud.enabled && hud.showScore ? 'block' : 'none';
+    document.getElementById('hp-label').textContent = hud.hpLabel || 'HP';
+    document.getElementById('hp-nums').textContent = Math.round(hud.hpCurrent) + ' / ' + Math.round(hud.hpMax);
+    document.getElementById('hp-fill').style.width = Math.max(0, Math.min(100, (hud.hpCurrent / Math.max(1, hud.hpMax)) * 100)) + '%';
+    document.getElementById('hp-fill').style.backgroundColor = hud.hpColor || '#4ade80';
+    document.getElementById('score-label').textContent = hud.scoreLabel || 'SCORE';
+    document.getElementById('score-val').textContent = String(hud.scoreValue || 0);
+    const b = document.getElementById('banner');
+    b.style.display = hud.bannerText ? 'block' : 'none'; b.textContent = hud.bannerText || '';
+    const pEl = document.getElementById('prompt');
+    pEl.style.display = interactPrompt && !activeDialogue ? 'block' : 'none'; pEl.textContent = interactPrompt || '';
+    const dEl = document.getElementById('dialogue');
+    if (!activeDialogue) { dEl.style.display = 'none'; return; }
+    dEl.style.display = 'block';
+    document.getElementById('dlg-speaker').textContent = activeDialogue.node.speaker;
+    document.getElementById('dlg-text').textContent = activeDialogue.node.text;
+    const chBox = document.getElementById('dlg-choices'); chBox.innerHTML = '';
+    if (activeDialogue.node.choices && activeDialogue.node.choices.length > 0) {
+      for (const ch of activeDialogue.node.choices) {
+        const btn = document.createElement('button'); btn.className = 'btn'; btn.textContent = ch.label;
+        btn.onclick = () => advanceDialogue(ch.id);
+        chBox.appendChild(btn);
+      }
+    } else {
+      const btn = document.createElement('button'); btn.className = 'btn'; btn.textContent = activeDialogue.node.nextNodeId ? 'Continue [Space]' : 'Finish [Space]';
+      btn.onclick = () => advanceDialogue();
+      chBox.appendChild(btn);
+    }
+  };
+
+  const startDialogue = (assetId) => {
+    const a = project.assets[assetId]; if (!a || a.kind !== 'dialogue') return;
+    const node = a.nodes.find((n) => n.id === a.startNodeId) || a.nodes[0];
+    if (!node) return;
+    activeDialogue = { asset: a, node }; audio.playSfx('dialogue'); renderHud();
+  };
+
+  const advanceDialogue = (choiceId) => {
+    if (!activeDialogue) return;
+    let nextId = activeDialogue.node.nextNodeId;
+    if (choiceId && activeDialogue.node.choices) {
+      const ch = activeDialogue.node.choices.find((c) => c.id === choiceId);
+      if (ch) {
+        nextId = ch.nextNodeId;
+        if (ch.scoreDelta) { hud.scoreValue += ch.scoreDelta; audio.playSfx('coin'); }
+        if (ch.hpDelta) hud.hpCurrent = Math.max(0, Math.min(hud.hpMax, hud.hpCurrent + ch.hpDelta));
+      }
+    }
+    const nextNode = nextId ? activeDialogue.asset.nodes.find((n) => n.id === nextId) : null;
+    activeDialogue = nextNode ? { asset: activeDialogue.asset, node: nextNode } : null;
+    if (activeDialogue) audio.playSfx('dialogue');
+    renderHud();
+  };
+
+  const collectColliders = (excludeId) => {
+    const solids = [], triggers = [];
+    for (const ent of Object.values(sceneData.entities)) {
+      if (!ent.visible || ent.id === excludeId) continue;
+      const col = ent.components.find((c) => c.type === 'Collider' && c.enabled);
+      if (col) {
+        const [px, py, pz] = ent.transform.position;
+        const [sx, sy, sz] = ent.transform.scale.map((v) => Math.abs(v || 1));
+        const b = { id: ent.id, minX: px + col.offset[0] * sx - (col.size[0] * sx) / 2, maxX: px + col.offset[0] * sx + (col.size[0] * sx) / 2, minY: py + col.offset[1] * sy - (col.size[1] * sy) / 2, maxY: py + col.offset[1] * sy + (col.size[1] * sy) / 2, minZ: pz + col.offset[2] * sz - (col.size[2] * sz) / 2, maxZ: pz + col.offset[2] * sz + (col.size[2] * sz) / 2 };
+        (col.isTrigger ? triggers : solids).push(b);
+      }
+      const tm = ent.components.find((c) => c.type === 'Tilemap' && c.enabled && c.autoColliders !== false);
+      if (tm) {
+        const cell = tm.cellSize || 1, half = cell / 2, hz = tm.mode === '2d' ? Math.max(0.5, half) : half;
+        for (const [k, tid] of Object.entries(tm.tiles || {})) {
+          const pts = parseTileKey(k); if (!pts || !tid) continue;
+          const cx = ent.transform.position[0] + pts[0] * cell, cy = ent.transform.position[1] + pts[1] * cell, cz = ent.transform.position[2] + pts[2] * cell;
+          solids.push({ id: ent.id, minX: cx - half, maxX: cx + half, minY: cy - half, maxY: cy + half, minZ: cz - hz, maxZ: cz + hz });
+        }
+      }
+    }
+    return { solids, triggers };
+  };
+
+  const overlaps = (a, b) => a.minX < b.maxX - EPS && a.maxX > b.minX + EPS && a.minY < b.maxY - EPS && a.maxY > b.minY + EPS && a.minZ < b.maxZ - EPS && a.maxZ > b.minZ + EPS;
+
+  const charBox = (ent, pos) => {
+    const col = ent.components.find((c) => c.type === 'Collider' && c.enabled && !c.isTrigger);
+    const [px, py, pz] = pos || ent.transform.position;
+    if (col) {
+      const [sx, sy, sz] = ent.transform.scale.map((v) => Math.abs(v || 1));
+      return { minX: px + col.offset[0] * sx - (col.size[0] * sx) / 2, maxX: px + col.offset[0] * sx + (col.size[0] * sx) / 2, minY: py + col.offset[1] * sy - (col.size[1] * sy) / 2, maxY: py + col.offset[1] * sy + (col.size[1] * sy) / 2, minZ: pz + col.offset[2] * sz - (col.size[2] * sz) / 2, maxZ: pz + col.offset[2] * sz + (col.size[2] * sz) / 2 };
+    }
+    return { minX: px - 0.35, maxX: px + 0.35, minY: py, maxY: py + 1.1, minZ: pz - 0.35, maxZ: pz + 0.35 };
+  };
+
+  const fireRules = (ent, trig, param) => {
+    for (const g of ent.components.filter((c) => c.type === 'EventGraph' && c.enabled)) {
+      for (const r of g.rules || []) {
+        if (!r.enabled || r.trigger !== trig) continue;
+        if ((trig === 'onTriggerEnter' || trig === 'onTriggerExit') && r.triggerParam && param && r.triggerParam !== param && sceneData.entities[param]?.name.toLowerCase() !== r.triggerParam.toLowerCase()) continue;
+        const tgt = !r.targetEntityId || r.targetEntityId === 'self' ? ent : sceneData.entities[r.targetEntityId];
+        if (!tgt) continue;
+        if (r.action === 'ADD_SCORE') { hud.scoreValue += Number(r.actionValue) || 10; audio.playSfx('coin'); renderHud(); }
+        else if (r.action === 'MODIFY_HP') { hud.hpCurrent = Math.max(0, Math.min(hud.hpMax, hud.hpCurrent + (Number(r.actionValue) || -10))); renderHud(); }
+        else if (r.action === 'SPAWN_PARTICLE_BURST') spawnBurst(tgt.id, 30);
+        else if (r.action === 'PLAY_SFX') audio.playSfx(r.actionValue || 'checkpoint');
+        else if (r.action === 'SET_LIGHT_INTENSITY') { const l = tgt.components.find((c) => c.type === 'Light'); if (l) l.intensity = Number(r.actionValue) || l.intensity; }
+        else if (r.action === 'START_DIALOGUE') startDialogue(r.actionValue);
+        else if (r.action === 'TOGGLE_VISIBILITY') tgt.visible = !tgt.visible;
+        else if (r.action === 'DESTROY_ENTITY') tgt.visible = false;
+      }
+    }
+  };
+
+  // Compile & start user scripts + playOnStart audio
+  const scripts = [];
+  for (const ent of Object.values(sceneData.entities)) {
+    fireRules(ent, 'onStart');
+    for (const c of ent.components) {
+      if (c.type === 'AudioSource' && c.enabled && c.playOnStart && c.assetId && project.assets[c.assetId]?.dataUrl) {
+        audio.playClip(project.assets[c.assetId].dataUrl, { volume: c.volume, loop: c.loop, channel: c.channel });
+      }
+      if (c.type === 'Script' && c.enabled) {
+        try {
+          const fn = new Function('"use strict";' + stripTs(c.code) + ';return {onStart:typeof onStart==="function"?onStart:null,onUpdate:typeof onUpdate==="function"?onUpdate:null};');
+          const hooks = fn();
+          scripts.push({ ent, hooks });
+          if (hooks.onStart) hooks.onStart({ entity: ent, scene: sceneData, log: console.log, hud: { addScore: (d) => { hud.scoreValue += d; renderHud(); }, modifyHp: (d) => { hud.hpCurrent = Math.max(0, Math.min(hud.hpMax, hud.hpCurrent + d)); renderHud(); }, setBanner: (t) => { hud.bannerText = t; renderHud(); } }, sfx: (k) => audio.playSfx(k), burst: (id) => spawnBurst(id || ent.id), startDialogue });
+        } catch (err) { console.error(err); }
+      }
+    }
+  }
+
+  const onKeyDown = (e) => {
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+    if (!keysDown.has(e.code)) keysPressed.add(e.code);
+    keysDown.add(e.code);
+  };
+  const onKeyUp = (e) => keysDown.delete(e.code);
+  const onResize = () => {
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    const cam = mainCamObj || fallbackCam;
+    if (cam.isPerspectiveCamera) { cam.aspect = window.innerWidth / window.innerHeight; cam.updateProjectionMatrix(); }
+  };
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('resize', onResize);
+
+  const btnMute = document.getElementById('btn-mute');
+  btnMute.onclick = () => { audio.settings.muted = !audio.settings.muted; btnMute.textContent = audio.settings.muted ? 'SFX: OFF' : 'SFX: ON'; };
+  const btnRestart = document.getElementById('btn-restart');
+  let dead = false;
+  if (btnRestart) btnRestart.onclick = () => { dead = true; audio.stopAll(); window.removeEventListener('keydown', onKeyDown); window.removeEventListener('keyup', onKeyUp); window.removeEventListener('resize', onResize); renderer.dispose(); bootGame(sourceProject); };
+
+  renderHud();
+  let lastT = performance.now(), clock = 0;
+
+  function tick() {
+    if (dead) return;
+    requestAnimationFrame(tick);
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now; clock += dt;
+
+    if (activeDialogue) {
+      if (!(activeDialogue.node.choices?.length) && (keysPressed.has('Space') || keysPressed.has('KeyE') || keysPressed.has('Enter'))) advanceDialogue();
+      else if (keysPressed.has('Escape')) { activeDialogue = null; renderHud(); }
+    } else {
+      for (const ent of Object.values(sceneData.entities)) {
+        if (!ent.visible) continue;
+        const ctrl = ent.components.find((c) => c.type === 'CharacterController' && c.enabled);
+        if (ctrl) {
+          const sim = getSim(ent.id);
+          const mx = (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0) - (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0);
+          const mz = (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0) - (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0);
+          const jump = keysPressed.has('Space') || (ctrl.mode === 'platformer' && (keysPressed.has('KeyW') || keysPressed.has('ArrowUp')));
+          const atk = keysPressed.has('KeyJ') || keysPressed.has('KeyK');
+          if (atk && sim.atk <= 0) { sim.atk = ctrl.attackDurationMs || 260; audio.playSfx('attack'); spawnBurst(ent.id, 12); }
+          sim.atk = Math.max(0, sim.atk - dt * 1000);
+
+          const { solids } = collectColliders(ent.id);
+          const pos = [...ent.transform.position];
+          const b0 = charBox(ent, pos);
+          const ox0 = b0.minX - pos[0], ox1 = b0.maxX - pos[0], oy0 = b0.minY - pos[1], oy1 = b0.maxY - pos[1], oz0 = b0.minZ - pos[2], oz1 = b0.maxZ - pos[2];
+          const mk = (p) => ({ minX: p[0] + ox0, maxX: p[0] + ox1, minY: p[1] + oy0, maxY: p[1] + oy1, minZ: p[2] + oz0, maxZ: p[2] + oz1 });
+
+          if (ctrl.mode === 'topdown') {
+            const len = Math.hypot(mx, mz) || 1;
+            const dx = (mx / len) * ctrl.moveSpeed * dt, dz = (mz / len) * ctrl.moveSpeed * dt;
+            pos[0] += dx; for (const s of solids) if (overlaps(mk(pos), s)) pos[0] = dx > 0 ? s.minX - ox1 : s.maxX - ox0;
+            if (sceneData.cameraMode === '2D') { pos[1] -= dz; for (const s of solids) if (overlaps(mk(pos), s)) pos[1] = -dz > 0 ? s.minY - oy1 : s.maxY - oy0; }
+            else { pos[2] += dz; for (const s of solids) if (overlaps(mk(pos), s)) pos[2] = dz > 0 ? s.minZ - oz1 : s.maxZ - oz0; }
+          } else {
+            sim.coyote = sim.grounded ? 110 : Math.max(0, sim.coyote - dt * 1000);
+            sim.jbuf = jump ? 120 : Math.max(0, sim.jbuf - dt * 1000);
+            if (sim.jbuf > 0 && sim.coyote > 0) { sim.vel[1] = ctrl.jumpForce; sim.grounded = false; sim.coyote = 0; sim.jbuf = 0; audio.playSfx('jump'); spawnBurst(ent.id, 10); }
+            sim.vel[1] += ctrl.gravity * dt;
+            const dx = mx * ctrl.moveSpeed * dt;
+            const dz = ctrl.mode === 'thirdperson3d' ? mz * ctrl.moveSpeed * dt : 0;
+            const dy = sim.vel[1] * dt;
+            pos[0] += dx; for (const s of solids) if (overlaps(mk(pos), s)) pos[0] = dx > 0 ? s.minX - ox1 : s.maxX - ox0;
+            if (dz !== 0) { pos[2] += dz; for (const s of solids) if (overlaps(mk(pos), s)) pos[2] = dz > 0 ? s.minZ - oz1 : s.maxZ - oz0; }
+            sim.grounded = false;
+            pos[1] += dy; for (const s of solids) if (overlaps(mk(pos), s)) { if (dy < 0) { pos[1] = s.maxY - oy0; sim.grounded = true; sim.vel[1] = 0; } else { pos[1] = s.minY - oy1; sim.vel[1] = 0; } }
+          }
+          ent.transform.position = pos;
+          const sp = ent.components.find((c) => c.type === 'SpriteRenderer');
+          if (sp) {
+            if (ctrl.autoFlipX && mx !== 0) sp.flipX = mx < 0;
+            const want = sim.atk > 0 ? ctrl.attackTag : !sim.grounded && ctrl.mode !== 'topdown' ? ctrl.jumpTag : (mx !== 0 || (ctrl.mode !== 'platformer' && mz !== 0)) ? ctrl.walkTag : ctrl.idleTag;
+            const asset = sp.assetId ? project.assets[sp.assetId] : null;
+            const found = asset?.metadata?.tags?.find((t) => t.name.toLowerCase() === want.toLowerCase());
+            sp.activeTag = found ? found.name : (asset?.metadata?.tags?.[0]?.name || '');
+          }
+        }
+      }
+
+      // Triggers & Dialogue prompts
+      const { triggers } = collectColliders();
+      let nextPrompt = null;
+      for (const actor of Object.values(sceneData.entities)) {
+        if (!actor.visible || !actor.components.some((c) => c.type === 'CharacterController' && c.enabled)) continue;
+        const ab = charBox(actor), sim = getSim(actor.id), inside = new Set();
+        for (const tr of triggers) {
+          if (tr.id === actor.id || !overlaps(ab, tr)) continue;
+          inside.add(tr.id);
+          const te = sceneData.entities[tr.id];
+          const dlg = te?.components.find((c) => c.type === 'DialogueTrigger' && c.enabled && c.dialogueAssetId);
+          if (!sim.triggers.has(tr.id)) {
+            fireRules(actor, 'onTriggerEnter', tr.id);
+            if (te) fireRules(te, 'onTriggerEnter', actor.id);
+            if (dlg?.autoTriggerOnEnter) startDialogue(dlg.dialogueAssetId);
+          }
+          if (dlg && !activeDialogue) {
+            nextPrompt = dlg.promptText || 'Press [E] to Talk';
+            if (keysPressed.has(dlg.interactKey || 'KeyE')) startDialogue(dlg.dialogueAssetId);
+          }
+        }
+        sim.triggers = inside;
+      }
+      if (nextPrompt !== interactPrompt) { interactPrompt = nextPrompt; renderHud(); }
+
+      // Scripts
+      for (const s of scripts) {
+        if (s.hooks.onUpdate) {
+          try { s.hooks.onUpdate({ entity: s.ent, scene: sceneData, move: (dx, dy, dz = 0) => { s.ent.transform.position[0] += dx; s.ent.transform.position[1] += dy; s.ent.transform.position[2] += dz; }, log: console.log }, dt); } catch {}
+        }
+      }
+
+      // Camera Follow
+      for (const ent of Object.values(sceneData.entities)) {
+        const cam = ent.components.find((c) => c.type === 'Camera' && c.enabled && c.followTargetId);
+        if (!cam) continue;
+        const tgt = sceneData.entities[cam.followTargetId]; if (!tgt) continue;
+        const off = cam.followOffset || [0, 2.6, 8.6];
+        let dx = tgt.transform.position[0] + off[0], dy = tgt.transform.position[1] + off[1], dz = tgt.transform.position[2] + off[2];
+        if (cam.useBounds && cam.boundsMin && cam.boundsMax) {
+          dx = Math.max(cam.boundsMin[0], Math.min(cam.boundsMax[0], dx));
+          dy = Math.max(cam.boundsMin[1], Math.min(cam.boundsMax[1], dy));
+        }
+        const f = 1 - Math.exp(-(cam.followSmoothing || 7) * dt);
+        ent.transform.position[0] += (dx - ent.transform.position[0]) * f;
+        ent.transform.position[1] += (dy - ent.transform.position[1]) * f;
+        ent.transform.position[2] += (dz - ent.transform.position[2]) * f;
+      }
+    }
+
+    keysPressed.clear();
+    const renderCam = mainCamObj || fallbackCam;
+
+    // Sync transforms, sprites, particles, lights
+    for (const ent of Object.values(sceneData.entities)) {
+      const rec = records.get(ent.id); if (!rec) continue;
+      rec.group.visible = ent.visible;
+      rec.group.position.set(...ent.transform.position);
+      for (const l of rec.lights) {
+        const base = l.comp.intensity;
+        l.light.intensity = l.comp.flicker ? Math.max(0.1, base * (1 + Math.sin(clock * (l.comp.flickerSpeed || 6)) * (l.comp.flickerAmount || 0.25))) : base;
+      }
+      for (const sp of rec.sprites) {
+        if (sp.asset?.kind === 'spritesheet' && sp.tex) {
+          const tags = sp.asset.metadata.tags || [];
+          const tObj = tags.find((t) => t.name.toLowerCase() === (sp.comp.activeTag || '').toLowerCase());
+          const from = tObj ? tObj.from : 0, to = tObj ? tObj.to : sp.asset.metadata.frames.length - 1;
+          if (sp.lastTag !== sp.comp.activeTag) { sp.lastTag = sp.comp.activeTag; sp.frame = from; sp.elapsed = 0; }
+          if (to > from) {
+            sp.elapsed += dt * 1000 * (sp.comp.playbackSpeed || 1);
+            const dur = sp.asset.metadata.frames[sp.frame]?.durationMs || 125;
+            if (sp.elapsed >= dur) { sp.elapsed %= dur; sp.frame = sp.frame + 1 > to ? from : sp.frame + 1; }
+          }
+          const fr = sp.asset.metadata.frames[sp.frame] || sp.asset.metadata.frames[0];
+          const sw = sp.asset.sheetWidth || 1, sh = sp.asset.sheetHeight || 1;
+          const u0 = fr.x / sw, us = fr.w / sw, vb = 1 - (fr.y + fr.h) / sh, vs = fr.h / sh;
+          sp.tex.repeat.set(sp.comp.flipX ? -us : us, vs);
+          sp.tex.offset.set(sp.comp.flipX ? u0 + us : u0, vb);
+        }
+        if (sp.comp.billboard === 'y-axis') {
+          const cp = new THREE.Vector3(), wp = new THREE.Vector3();
+          renderCam.getWorldPosition(cp); sp.mesh.getWorldPosition(wp);
+          sp.mesh.rotation.set(0, Math.atan2(cp.x - wp.x, cp.z - wp.z), 0);
+        }
+      }
+      for (const p of rec.particles) {
+        if (p.comp.playing && p.comp.loop && p.comp.emitRate > 0) {
+          p.acc += dt * p.comp.emitRate;
+          while (p.acc >= 1) { p.acc -= 1; const slot = p.slots.find((s) => !s.active); if (!slot) break; const th = Math.random() * Math.PI * 2, ph = Math.random() * (p.comp.spread || 0.8), spd = (p.comp.speed || 1.6) * (0.6 + Math.random() * 0.7); slot.active = true; slot.age = 0; slot.life = p.comp.lifetime || 1; slot.px = 0; slot.py = 0; slot.pz = 0; slot.vx = Math.sin(ph) * Math.cos(th) * spd; slot.vy = Math.cos(ph) * spd; slot.vz = Math.sin(ph) * Math.sin(th) * spd * 0.5; }
+        }
+        let dirty = false;
+        p.slots.forEach((s, i) => {
+          if (!s.active) return; dirty = true; s.age += dt;
+          if (s.age >= s.life) { s.active = false; p.dummy.scale.set(0, 0, 0); p.dummy.updateMatrix(); p.inst.setMatrixAt(i, p.dummy.matrix); return; }
+          s.vy += (p.comp.gravity || 0) * dt; s.px += s.vx * dt; s.py += s.vy * dt; s.pz += s.vz * dt;
+          const k = s.age / s.life, sz = Math.max(0.01, (p.comp.startSize || 0.14) + ((p.comp.endSize || 0.02) - (p.comp.startSize || 0.14)) * k);
+          p.dummy.position.set(s.px, s.py, s.pz); p.dummy.scale.set(sz, sz, sz); p.dummy.updateMatrix(); p.inst.setMatrixAt(i, p.dummy.matrix);
+        });
+        if (dirty) p.inst.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    renderer.render(threeScene, renderCam);
+  }
+  tick();
+}
+
+if (window.__VOKSA_GAME_DATA__) {
+  bootGame(window.__VOKSA_GAME_DATA__);
+} else {
+  fetch('./game-data.json').then((r) => r.json()).then(bootGame);
+}
+`;
+}
+
+export async function buildStandaloneHtml5ZipBlob(
+  project: VoksaProject,
+  options: StandaloneExportOptions = {}
+): Promise<{ blob: Blob; filename: string }> {
+  const zip = new JSZip();
+  const projectJson = JSON.stringify(project, null, 2);
+
+  zip.file('index.html', generateStandaloneIndexHtml(project, options));
+  zip.file('runtime.js', generateStandaloneRuntimeJs());
+  zip.file('game-data.json', projectJson);
+  zip.file('game-data.js', `window.__VOKSA_GAME_DATA__ = ${projectJson};\n`);
+  zip.file(
+    'README.txt',
+    `Voksa Engine — Standalone HTML5 Game Export
+Project: ${project.name}
+
+Publish to itch.io:
+1. Upload this .zip file directly on itch.io.
+2. Check "This file will be played in the browser".
+3. Set Embed Options -> Viewport dimensions (e.g. 1280 x 720) and Save!
+
+Publish to Netlify Drop:
+1. Unzip this folder.
+2. Drag the folder onto https://app.netlify.com/drop — live instantly!
+
+Test Locally:
+- Run \`npx serve .\` inside the unzipped folder and open the printed URL.
+`
+  );
+
+  const blob = await zip.generateAsync({ type: 'blob' });
+  const filename = `${sanitizeZipName(project.name)}_html5.zip`;
+  return { blob, filename };
+}
+
+export async function downloadStandaloneHtml5Zip(
+  project: VoksaProject,
+  options: StandaloneExportOptions = {}
+): Promise<string> {
+  const { blob, filename } = await buildStandaloneHtml5ZipBlob(project, options);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return filename;
+}

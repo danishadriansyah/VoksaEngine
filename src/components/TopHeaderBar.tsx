@@ -19,18 +19,25 @@ import {
   deserializeProject,
   downloadProjectFile,
 } from '../engine/projectSerializer';
+import { useAIStore } from '../store/useAIStore';
 import { useConsoleStore } from '../store/useConsoleStore';
 import { useEngineStore } from '../store/useEngineStore';
 import type { CameraMode } from '../types/project';
 
 const CAMERA_MODES: CameraMode[] = ['2D', '2.5D', '3D'];
 
-export function TopHeaderBar() {
+interface TopHeaderBarProps {
+  onOpenExport: () => void;
+}
+
+export function TopHeaderBar({ onOpenExport }: TopHeaderBarProps) {
   const project = useEngineStore((s) => s.runtimeProject ?? s.project);
   const canUndo = useEngineStore((s) => s.past.length > 0 && s.playState === 'stopped');
   const canRedo = useEngineStore((s) => s.future.length > 0 && s.playState === 'stopped');
   const playState = useEngineStore((s) => s.playState);
   const aiDrawerOpen = useEngineStore((s) => s.aiDrawerOpen);
+  const mcpStatus = useAIStore((s) => s.mcpStatus);
+  const setSettingsModalOpen = useAIStore((s) => s.setSettingsModalOpen);
 
   const executeCommands = useEngineStore((s) => s.executeCommands);
   const undo = useEngineStore((s) => s.undo);
@@ -310,8 +317,22 @@ export function TopHeaderBar() {
 
         <button
           type="button"
+          onClick={() => setSettingsModalOpen(true)}
+          title="AI Copilot & MCP Bridge Settings"
+          className="hidden lg:flex items-center gap-1 px-2 py-1 rounded text-[11px] bg-[#292a2f] hover:bg-[#34343a] border border-[#2f3035] text-[#b4b3bc] hover:text-[#e3e2e8] cursor-pointer"
+        >
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              mcpStatus === 'connected' ? 'bg-[#4ade80]' : 'bg-[#5cd6ed]'
+            }`}
+          />
+          <span>AI Settings</span>
+        </button>
+
+        <button
+          type="button"
           onClick={toggleAiDrawer}
-          title="AI Scene Copilot & MCP Bridge (Phase 4)"
+          title="Toggle AI Scene Copilot Panel"
           className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] border transition-colors cursor-pointer ${
             aiDrawerOpen
               ? 'bg-[#004e5a] border-[#5cd6ed] text-[#5cd6ed]'
@@ -319,24 +340,17 @@ export function TopHeaderBar() {
           }`}
         >
           <Sparkles className="w-3.5 h-3.5" />
-          <span className="hidden xl:inline">AI</span>
+          <span className="hidden xl:inline">Copilot</span>
         </button>
 
         <button
           type="button"
-          onClick={() => {
-            handleSaveJson();
-            log(
-              'info',
-              'Export',
-              'Exported .voksa.json snapshot. One-Click Standalone HTML5 (.zip) publisher arrives in Phase 4.'
-            );
-          }}
-          title="Export Game Snapshot"
+          onClick={onOpenExport}
+          title="One-Click Standalone HTML5 Game Export (.zip)"
           className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-[#e07a42] hover:bg-[#ffb692] text-[#1a0a00] transition-colors cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
-          <span>Export</span>
+          <span>Export Game</span>
         </button>
       </div>
     </header>

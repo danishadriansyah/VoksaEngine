@@ -1,0 +1,116 @@
+export const DEFAULT_PROTOCOL_VERSION = '2025-03-26';
+
+export const MCP_SERVER_INFO = {
+  name: 'voksa-engine-mcp',
+  version: '0.1.0',
+};
+
+export interface JsonRpcRequest {
+  jsonrpc?: string;
+  id?: string | number | null;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export function jsonRpcResult(
+  id: string | number | null | undefined,
+  result: unknown
+) {
+  return {
+    jsonrpc: '2.0',
+    id: id ?? null,
+    result,
+  };
+}
+
+export function jsonRpcError(
+  id: string | number | null | undefined,
+  code: number,
+  message: string
+) {
+  return {
+    jsonrpc: '2.0',
+    id: id ?? null,
+    error: { code, message },
+  };
+}
+
+const VALID_SCENE_COMMANDS = new Set<string>([
+  'CREATE_ENTITY',
+  'DELETE_ENTITY',
+  'UPDATE_ENTITY',
+  'REPARENT_ENTITY',
+  'UPDATE_TRANSFORM',
+  'ADD_COMPONENT',
+  'UPDATE_COMPONENT',
+  'REMOVE_COMPONENT',
+  'PAINT_TILES',
+  'IMPORT_ASSET',
+  'UPDATE_ASSET',
+  'DELETE_ASSET',
+  'CREATE_SCENE',
+  'SWITCH_SCENE',
+  'UPDATE_SCENE',
+  'UPDATE_HUD',
+  'UPDATE_PROJECT_SETTINGS',
+]);
+
+export function validateSceneCommands(raw: unknown): {
+  valid: unknown[];
+  error?: string;
+} {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return { valid: [], error: 'commands must be a non-empty array.' };
+  }
+  const valid: unknown[] = [];
+  for (const item of raw) {
+    if (item && typeof item === 'object') {
+      const type = (item as { type?: unknown }).type;
+      if (typeof type === 'string' && VALID_SCENE_COMMANDS.has(type)) {
+        valid.push(item);
+      }
+    }
+  }
+  if (valid.length === 0) {
+    return { valid: [], error: 'No valid SceneCommand types found in commands array.' };
+  }
+  return { valid };
+}
+
+export const MCP_TOOLS = [
+  {
+    name: 'get_scene_state',
+    description:
+      'Returns the active Voksa Engine scene state as compact JSON: cameraMode, entities (ids, transforms, components), asset registry (spritesheet tags, dialogue assets), and HUD configuration.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'execute_scene_commands',
+    description:
+      'Executes a batch of Undo-safe SceneCommand mutations in Voksa Engine (CREATE_ENTITY, DELETE_ENTITY, UPDATE_ENTITY, REPARENT_ENTITY, UPDATE_TRANSFORM, ADD_COMPONENT, UPDATE_COMPONENT, REMOVE_COMPONENT, PAINT_TILES, IMPORT_ASSET, UPDATE_ASSET, DELETE_ASSET, CREATE_SCENE, SWITCH_SCENE, UPDATE_SCENE, UPDATE_HUD, UPDATE_PROJECT_SETTINGS).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        summary: {
+          type: 'string',
+          description: 'Short description of the scene changes being applied.',
+        },
+        commands: {
+          type: 'array',
+          description: 'Ordered list of SceneCommand objects to execute atomically.',
+          items: {
+            type: 'object',
+            properties: {
+              type: { type: 'string' },
+            },
+            required: ['type'],
+          },
+        },
+      },
+      required: ['commands'],
+    },
+  },
+];
