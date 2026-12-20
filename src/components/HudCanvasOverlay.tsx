@@ -299,7 +299,7 @@ export function HudCanvasOverlay({
 
       {/* Play Mode Quick Save / Load Pills & Status Toast */}
       {playActive && (
-        <div className="absolute top-12 right-3 z-20 flex flex-col items-end gap-1.5">
+        <div className="absolute bottom-10 right-3 z-20 flex flex-col items-end gap-1.5">
           {onSaveSlot && onLoadSlot && (
             <div className="flex items-center gap-1 pointer-events-auto">
               <button

@@ -34,7 +34,7 @@ export class TextureCache {
       return existing.texture;
     }
 
-    const pendingKey = `${assetId}:${dataUrl.length}`;
+    const pendingKey = `${assetId}:${dataUrl.length}:${dataUrl.slice(-24)}`;
     const pending = this.loadingPromises.get(pendingKey);
     if (pending) return pending;
 

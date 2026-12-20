@@ -64,7 +64,7 @@ export class Sprite25DInstance {
     }
 
     const assetSig = validAsset
-      ? `${validAsset.id}:${validAsset.imageDataUrl.length}`
+      ? `${validAsset.id}:${validAsset.importedAt}:${validAsset.imageDataUrl.length}`
       : 'none';
 
     if (assetSig !== this.lastAssetSignature) {

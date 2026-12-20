@@ -89,6 +89,15 @@ export class VoksaLiveSyncService {
       (window as unknown as Record<string, unknown>).voksaLiveSync = (
         payload: VoksaLiveSyncPayload
       ) => this.handleIncomingPayload(payload, 'Direct API');
+
+      // Notify opener (e.g. Voksa Pixel) immediately when launched via "Send to Voksa Engine"
+      try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage({ type: 'VOKSA_ENGINE_READY' }, '*');
+        }
+      } catch {
+        // Ignore cross-origin opener restriction
+      }
     }
 
     this.pollTimer = setInterval(() => {
@@ -116,24 +125,58 @@ export class VoksaLiveSyncService {
   }
 
   private handleWindowMessage = (e: MessageEvent): void => {
-    if (e.data && typeof e.data === 'object' && e.data.type === 'VOKSA_SPRITE_SYNC') {
-      this.handleIncomingPayload(e.data as VoksaLiveSyncPayload, 'postMessage');
+    if (!e.data || typeof e.data !== 'object') return;
+    if (e.data.type === 'VOKSA_ENGINE_PING') {
+      try {
+        (e.source as Window | null)?.postMessage(
+          { type: 'VOKSA_ENGINE_READY' },
+          '*'
+        );
+      } catch {
+        // Ignore cross-origin reply errors
+      }
+      return;
+    }
+    if (e.data.type === 'VOKSA_SPRITE_SYNC') {
+      const synced = this.handleIncomingPayload(
+        e.data as VoksaLiveSyncPayload,
+        'postMessage'
+      );
+      if (synced) {
+        try {
+          (e.source as Window | null)?.postMessage(
+            {
+              type: 'VOKSA_SYNC_ACK',
+              assetId: synced.id,
+              name: synced.name,
+            },
+            '*'
+          );
+        } catch {
+          // Ignore cross-origin ACK errors
+        }
+      }
     }
   };
 
-  private handleIncomingPayload(raw: unknown, transport: string): void {
-    if (!raw || typeof raw !== 'object') return;
+  private handleIncomingPayload(
+    raw: unknown,
+    transport: string
+  ): SpritesheetAsset | null {
+    if (!raw || typeof raw !== 'object') return null;
     const obj = raw as Partial<VoksaLiveSyncPayload>;
     if (obj.type !== 'VOKSA_SPRITE_SYNC' || !obj.imageDataUrl || !obj.metadata) {
-      return;
+      return null;
     }
     try {
       const asset = normalizeSyncedSpritePayload(obj as VoksaLiveSyncPayload);
       this.callbacks?.onSpriteSynced(asset, transport);
+      return asset;
     } catch (err) {
       this.callbacks?.onError?.(
         `Live sync (${transport}) rejected: ${err instanceof Error ? err.message : String(err)}`
       );
+      return null;
     }
   }
 

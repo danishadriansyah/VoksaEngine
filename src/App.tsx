@@ -42,6 +42,7 @@ export function App() {
           [{ type: 'IMPORT_ASSET', asset }],
           `Live Sync [${sourceLabel}]: updated "${asset.name}".`
         );
+        store.selectAsset(asset.id);
         store.showToast(`Live Sync: ${asset.name}`);
       },
       onStatusChange: (status) => {
