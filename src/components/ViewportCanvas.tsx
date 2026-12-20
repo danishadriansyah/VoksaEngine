@@ -1,0 +1,372 @@
+import {
+  Compass,
+  Crosshair,
+  Grid3X3,
+  Hand,
+  Magnet,
+  Maximize2,
+  Move,
+  RotateCw,
+  Upload,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { getActiveScene } from '../engine/commandDispatcher';
+import { importAssetFiles } from '../engine/voksaPixelImporter';
+import { SceneViewportRuntime } from '../runtime/SceneViewportRuntime';
+import { useConsoleStore } from '../store/useConsoleStore';
+import { useEngineStore } from '../store/useEngineStore';
+import type { GizmoMode, Vec3 } from '../types/project';
+
+const GIZMO_TOOLS: Array<{
+  mode: GizmoMode;
+  key: string;
+  label: string;
+  icon: typeof Move;
+}> = [
+  { mode: 'select', key: 'Q', label: 'Orbit / Hand', icon: Hand },
+  { mode: 'translate', key: 'W', label: 'Move', icon: Move },
+  { mode: 'rotate', key: 'E', label: 'Rotate', icon: RotateCw },
+  { mode: 'scale', key: 'R', label: 'Scale', icon: Maximize2 },
+];
+
+export function ViewportCanvas() {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const runtimeRef = useRef<SceneViewportRuntime | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+
+  const activeProject = useEngineStore((s) => s.runtimeProject ?? s.project);
+  const selectedEntityId = useEngineStore((s) => s.selectedEntityId);
+  const gizmoMode = useEngineStore((s) => s.gizmoMode);
+  const playState = useEngineStore((s) => s.playState);
+  const stepSignal = useEngineStore((s) => s.stepSignal);
+  const focusSignal = useEngineStore((s) => s.focusSignal);
+  const stats = useEngineStore((s) => s.stats);
+
+  const selectEntity = useEngineStore((s) => s.selectEntity);
+  const setGizmoMode = useEngineStore((s) => s.setGizmoMode);
+  const executeCommands = useEngineStore((s) => s.executeCommands);
+  const setStats = useEngineStore((s) => s.setStats);
+  const triggerFocus = useEngineStore((s) => s.triggerFocus);
+  const log = useConsoleStore((s) => s.log);
+
+  const activeScene = getActiveScene(activeProject);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const runtime = new SceneViewportRuntime(el, {
+      onSelectEntity: (id) => useEngineStore.getState().selectEntity(id),
+      onTransformCommit: (entityId, transform) => {
+        useEngineStore
+          .getState()
+          .executeCommands([{ type: 'UPDATE_TRANSFORM', entityId, transform }]);
+      },
+      onStats: (nextStats) => setStats(nextStats),
+      onLog: (level, message) => useConsoleStore.getState().log(level, 'Viewport', message),
+    });
+
+    runtimeRef.current = runtime;
+    const state = useEngineStore.getState();
+    runtime.syncProject(state.runtimeProject ?? state.project);
+    runtime.setSelectedEntity(state.selectedEntityId);
+    runtime.setGizmoMode(state.gizmoMode);
+    runtime.setPlayState(state.playState);
+
+    return () => {
+      runtime.dispose();
+      runtimeRef.current = null;
+    };
+  }, [setStats]);
+
+  useEffect(() => {
+    runtimeRef.current?.syncProject(activeProject);
+  }, [activeProject]);
+
+  useEffect(() => {
+    runtimeRef.current?.setSelectedEntity(selectedEntityId);
+  }, [selectedEntityId]);
+
+  useEffect(() => {
+    runtimeRef.current?.setGizmoMode(gizmoMode);
+  }, [gizmoMode]);
+
+  useEffect(() => {
+    runtimeRef.current?.setPlayState(playState);
+  }, [playState]);
+
+  useEffect(() => {
+    if (stepSignal > 0) {
+      runtimeRef.current?.stepOnce();
+    }
+  }, [stepSignal]);
+
+  useEffect(() => {
+    if (focusSignal > 0) {
+      runtimeRef.current?.focusSelected();
+    }
+  }, [focusSignal]);
+
+  const spawnAssetAtWorld = (assetId: string, worldPos: Vec3) => {
+    const proj = useEngineStore.getState().project;
+    const asset = proj.assets[assetId];
+    if (!asset) return;
+    const scene = getActiveScene(proj);
+
+    if (asset.kind === 'spritesheet' || asset.kind === 'texture') {
+      const preset = scene.cameraMode === '2D' ? 'sprite2d' : 'billboard25d';
+      const defaultTag =
+        asset.kind === 'spritesheet' ? asset.metadata.tags[0]?.name ?? '' : '';
+      const result = executeCommands(
+        [
+          {
+            type: 'CREATE_ENTITY',
+            name: asset.name,
+            preset,
+            assetId: asset.id,
+            transform: { position: worldPos },
+          },
+        ],
+        `Placed sprite "${asset.name}" at (${worldPos.join(', ')}).`
+      );
+      const createdId = result.createdEntityIds[0];
+      if (createdId && defaultTag) {
+        const created = getActiveScene(result.project).entities[createdId];
+        const comp = created?.components.find((c) => c.type === 'SpriteRenderer');
+        if (comp) {
+          executeCommands([
+            {
+              type: 'UPDATE_COMPONENT',
+              entityId: createdId,
+              componentId: comp.id,
+              patch: { activeTag: defaultTag },
+            },
+          ]);
+        }
+      }
+      if (createdId) selectEntity(createdId);
+    } else if (asset.kind === 'model3d') {
+      executeCommands(
+        [
+          {
+            type: 'CREATE_ENTITY',
+            name: asset.name,
+            preset: 'mesh3d',
+            assetId: asset.id,
+            transform: { position: worldPos },
+          },
+        ],
+        `Placed 3D model "${asset.name}" at (${worldPos.join(', ')}).`
+      );
+    }
+  };
+
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragOver(false);
+    if (playState !== 'stopped') return;
+
+    const worldPos = runtimeRef.current?.projectScreenToWorld(
+      e.clientX,
+      e.clientY
+    ) ?? [0, 0, 0];
+
+    const droppedAssetId = e.dataTransfer.getData('text/voksa-asset');
+    if (droppedAssetId) {
+      spawnAssetAtWorld(droppedAssetId, worldPos);
+      return;
+    }
+
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length === 0) return;
+
+    const { assets, errors } = await importAssetFiles(files);
+    for (const err of errors) {
+      log('error', 'Importer', err);
+    }
+
+    if (assets.length > 0) {
+      executeCommands(
+        assets.map((asset) => ({ type: 'IMPORT_ASSET' as const, asset })),
+        `Imported ${assets.length} asset(s) via viewport drop.`
+      );
+      // Automatically spawn the first dropped visual asset right where the user dropped it
+      const firstVisual = assets.find(
+        (a) =>
+          a.kind === 'spritesheet' || a.kind === 'texture' || a.kind === 'model3d'
+      );
+      if (firstVisual) {
+        spawnAssetAtWorld(firstVisual.id, worldPos);
+      }
+    }
+  };
+
+  return (
+    <div
+      className={`relative flex-1 bg-[#0d0e13] overflow-hidden min-w-0 min-h-0 ${
+        playState === 'playing'
+          ? 'ring-2 ring-inset ring-[#e07a42]'
+          : playState === 'paused'
+            ? 'ring-2 ring-inset ring-[#fbbf24]'
+            : ''
+      }`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (playState === 'stopped') setDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+          setDragOver(false);
+        }
+      }}
+      onDrop={handleDrop}
+    >
+      {/* Pure Three.js Mount Target */}
+      <div ref={containerRef} className="w-full h-full" />
+
+      {/* Top-Left Floating Gizmo & Grid Toolbar */}
+      {playState === 'stopped' && (
+        <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 pointer-events-auto">
+          <div className="flex items-center bg-[#1a1b20]/95 backdrop-blur border border-[#2f3035] rounded-md p-0.5 shadow-lg">
+            {GIZMO_TOOLS.map((tool) => {
+              const Icon = tool.icon;
+              const active = gizmoMode === tool.mode;
+              return (
+                <button
+                  key={tool.mode}
+                  type="button"
+                  onClick={() => setGizmoMode(tool.mode)}
+                  title={`${tool.label} (${tool.key})`}
+                  className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#e07a42] text-[#1a0a00] font-semibold'
+                      : 'text-[#b4b3bc] hover:bg-[#292a2f] hover:text-[#e3e2e8]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span className="font-mono text-[10px] opacity-80">{tool.key}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center bg-[#1a1b20]/95 backdrop-blur border border-[#2f3035] rounded-md p-0.5 shadow-lg">
+            <button
+              type="button"
+              onClick={() =>
+                executeCommands([
+                  {
+                    type: 'UPDATE_PROJECT_SETTINGS',
+                    patch: { gridSnap: !activeProject.settings.gridSnap },
+                  },
+                ])
+              }
+              title={`Grid Snap (${activeProject.settings.snapSize}u)`}
+              className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer ${
+                activeProject.settings.gridSnap
+                  ? 'bg-[#3d2d25] text-[#ffb692]'
+                  : 'text-[#76767d] hover:bg-[#292a2f] hover:text-[#e3e2e8]'
+              }`}
+            >
+              <Magnet className="w-3.5 h-3.5" />
+              <span className="font-mono text-[10px]">
+                {activeProject.settings.snapSize}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                executeCommands([
+                  {
+                    type: 'UPDATE_PROJECT_SETTINGS',
+                    patch: { showGrid: !activeProject.settings.showGrid },
+                  },
+                ])
+              }
+              title="Toggle Grid"
+              className={`p-1 rounded transition-colors cursor-pointer ${
+                activeProject.settings.showGrid
+                  ? 'text-[#e3e2e8] bg-[#292a2f]'
+                  : 'text-[#76767d] hover:text-[#e3e2e8]'
+              }`}
+            >
+              <Grid3X3 className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                executeCommands([
+                  {
+                    type: 'UPDATE_PROJECT_SETTINGS',
+                    patch: { showAxes: !activeProject.settings.showAxes },
+                  },
+                ])
+              }
+              title="Toggle Axes"
+              className={`p-1 rounded transition-colors cursor-pointer ${
+                activeProject.settings.showAxes
+                  ? 'text-[#e3e2e8] bg-[#292a2f]'
+                  : 'text-[#76767d] hover:text-[#e3e2e8]'
+              }`}
+            >
+              <Compass className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={triggerFocus}
+              title="Focus Selected (F)"
+              className="p-1 rounded text-[#b4b3bc] hover:bg-[#292a2f] hover:text-[#e3e2e8] cursor-pointer"
+            >
+              <Crosshair className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Top-Right Telemetry & Mode Pill */}
+      <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 pointer-events-none">
+        {playState !== 'stopped' && (
+          <div
+            className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-bold uppercase tracking-wider shadow-lg ${
+              playState === 'playing'
+                ? 'bg-[#e07a42] text-[#1a0a00]'
+                : 'bg-[#fbbf24] text-[#1a0a00]'
+            }`}
+          >
+            {playState === 'playing' ? '● Play Mode (Isolated)' : '❚❚ Paused'}
+          </div>
+        )}
+
+        <div className="flex items-center gap-2.5 bg-[#121318]/90 backdrop-blur border border-[#2f3035] rounded-md px-2.5 py-1 font-mono text-[10px] text-[#b4b3bc] tabular-nums shadow">
+          <span className="text-[#5cd6ed] font-semibold">{activeScene.cameraMode}</span>
+          <span>{stats.fps} FPS</span>
+          <span>{stats.entities} ENT</span>
+          <span>{stats.drawCalls} DC</span>
+        </div>
+      </div>
+
+      {/* Bottom-Left Controls Hint */}
+      {playState === 'stopped' && (
+        <div className="absolute bottom-2 left-2.5 px-2 py-0.5 rounded bg-[#121318]/80 border border-[#2f3035]/70 font-mono text-[10px] text-[#76767d] pointer-events-none">
+          LMB Pick · RMB/Drag Orbit · Scroll Zoom · W/E/R Gizmo · F Focus · Drop Voksa Pixel .zip / .glb
+        </div>
+      )}
+
+      {/* Drag-and-Drop Overlay */}
+      {dragOver && (
+        <div className="absolute inset-2 rounded-lg border-2 border-dashed border-[#5cd6ed] bg-[#004e5a]/35 backdrop-blur-[1px] flex flex-col items-center justify-center gap-2 pointer-events-none">
+          <Upload className="w-8 h-8 text-[#5cd6ed]" />
+          <div className="font-headline text-sm font-semibold text-white">
+            Drop to Place in {activeScene.cameraMode} Scene
+          </div>
+          <div className="text-xs text-[#b4b3bc]">
+            Supports Voksa Pixel .zip, paired spritesheet.png + .json, and .glb / .gltf
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

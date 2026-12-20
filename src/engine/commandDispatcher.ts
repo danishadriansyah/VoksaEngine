@@ -1,0 +1,713 @@
+import type {
+  ComponentType,
+  EntityComponent,
+  TilemapComponent,
+} from '../types/components';
+import type { SceneCommand, SceneCommandResult } from '../types/commands';
+import type {
+  CameraMode,
+  EntityNode,
+  EntityPreset,
+  ProjectSettings,
+  Scene,
+  Transform,
+  Vec3,
+  VoksaProject,
+} from '../types/project';
+
+let idCounter = 0;
+
+export function generateId(prefix: string): string {
+  idCounter += 1;
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}_${Date.now().toString(36)}_${idCounter}`;
+}
+
+export function cloneProject(project: VoksaProject): VoksaProject {
+  if (typeof structuredClone === 'function') {
+    return structuredClone(project);
+  }
+  return JSON.parse(JSON.stringify(project)) as VoksaProject;
+}
+
+export function createDefaultTransform(partial?: Partial<Transform>): Transform {
+  return {
+    position: partial?.position ? ([...partial.position] as Vec3) : [0, 0, 0],
+    rotation: partial?.rotation ? ([...partial.rotation] as Vec3) : [0, 0, 0],
+    scale: partial?.scale ? ([...partial.scale] as Vec3) : [1, 1, 1],
+  };
+}
+
+export function createDefaultSettings(): ProjectSettings {
+  return {
+    pixelsPerUnit: 32,
+    gridSnap: true,
+    snapSize: 0.5,
+    rotationSnapDeg: 15,
+    scaleSnap: 0.25,
+    showGrid: true,
+    showAxes: true,
+    gravity: -20,
+  };
+}
+
+export function createDefaultComponent(
+  type: ComponentType,
+  overrides?: Record<string, unknown>
+): EntityComponent {
+  const base = { id: generateId('cmp'), enabled: true };
+  switch (type) {
+    case 'SpriteRenderer':
+      return {
+        ...base,
+        type: 'SpriteRenderer',
+        assetId: null,
+        activeTag: '',
+        playing: true,
+        loop: true,
+        playbackSpeed: 1,
+        currentFrame: 0,
+        pixelsPerUnit: 32,
+        flipX: false,
+        flipY: false,
+        tint: '#ffffff',
+        opacity: 1,
+        billboard: 'none',
+        lit: true,
+        castShadow: true,
+        receiveShadow: true,
+        pivotY: 'bottom',
+        ...overrides,
+      } as EntityComponent;
+    case 'MeshRenderer':
+      return {
+        ...base,
+        type: 'MeshRenderer',
+        source: 'primitive',
+        primitive: 'box',
+        assetId: null,
+        color: '#6e7385',
+        roughness: 0.78,
+        metalness: 0.1,
+        castShadow: true,
+        receiveShadow: true,
+        wireframe: false,
+        ...overrides,
+      } as EntityComponent;
+    case 'Light':
+      return {
+        ...base,
+        type: 'Light',
+        lightType: 'point',
+        color: '#ffb692',
+        intensity: 2.2,
+        distance: 14,
+        castShadow: true,
+        ...overrides,
+      } as EntityComponent;
+    case 'Camera':
+      return {
+        ...base,
+        type: 'Camera',
+        projection: 'perspective',
+        fov: 45,
+        orthoSize: 5,
+        near: 0.1,
+        far: 120,
+        isMain: false,
+        ...overrides,
+      } as EntityComponent;
+    case 'Tilemap':
+      return {
+        ...base,
+        type: 'Tilemap',
+        mode: '2d',
+        cellSize: 1,
+        assetId: null,
+        tiles: {},
+        ...overrides,
+      } as EntityComponent;
+    case 'Collider':
+      return {
+        ...base,
+        type: 'Collider',
+        shape: 'box',
+        size: [1, 1, 1],
+        offset: [0, 0.5, 0],
+        isTrigger: false,
+        ...overrides,
+      } as EntityComponent;
+    case 'RigidBody':
+      return {
+        ...base,
+        type: 'RigidBody',
+        bodyType: 'dynamic',
+        mass: 1,
+        gravityScale: 1,
+        lockZ: true,
+        ...overrides,
+      } as EntityComponent;
+    case 'AudioSource':
+      return {
+        ...base,
+        type: 'AudioSource',
+        assetId: null,
+        volume: 0.8,
+        loop: false,
+        playOnStart: false,
+        ...overrides,
+      } as EntityComponent;
+    case 'Script':
+      return {
+        ...base,
+        type: 'Script',
+        scriptName: 'Behavior',
+        code: '// Phase 2 runtime behavior hook\nexport function onUpdate(entity, dt) {\n  // mutate entity.transform\n}\n',
+        ...overrides,
+      } as EntityComponent;
+  }
+}
+
+export function createComponentsForPreset(
+  preset: EntityPreset,
+  assetId?: string | null,
+  cameraMode: CameraMode = '2.5D'
+): EntityComponent[] {
+  switch (preset) {
+    case 'empty':
+      return [];
+    case 'sprite2d':
+      return [
+        createDefaultComponent('SpriteRenderer', {
+          assetId: assetId ?? null,
+          billboard: 'none',
+          lit: false,
+          castShadow: false,
+          receiveShadow: false,
+          pivotY: 'center',
+        }),
+      ];
+    case 'billboard25d':
+      return [
+        createDefaultComponent('SpriteRenderer', {
+          assetId: assetId ?? null,
+          billboard: 'y-axis',
+          lit: true,
+          castShadow: true,
+          receiveShadow: true,
+          pivotY: 'bottom',
+        }),
+      ];
+    case 'mesh3d':
+      return [
+        createDefaultComponent('MeshRenderer', {
+          source: assetId ? 'asset' : 'primitive',
+          primitive: 'box',
+          assetId: assetId ?? null,
+          color: '#7c8294',
+        }),
+      ];
+    case 'tilemap':
+      return [
+        createDefaultComponent('Tilemap', {
+          mode: cameraMode === '3D' ? '3d' : '2d',
+          assetId: assetId ?? null,
+        }),
+      ];
+    case 'camera':
+      return [
+        createDefaultComponent('Camera', {
+          projection: cameraMode === '2D' ? 'orthographic' : 'perspective',
+          isMain: false,
+        }),
+      ];
+    case 'directionalLight':
+      return [
+        createDefaultComponent('Light', {
+          lightType: 'directional',
+          color: '#fff1e0',
+          intensity: 2.0,
+          castShadow: true,
+        }),
+      ];
+    case 'pointLight':
+      return [
+        createDefaultComponent('Light', {
+          lightType: 'point',
+          color: '#5cd6ed',
+          intensity: 3.0,
+          distance: 12,
+          castShadow: false,
+        }),
+      ];
+    case 'trigger':
+      return [
+        createDefaultComponent('Collider', {
+          shape: 'box',
+          size: [1.5, 1.5, 1.5],
+          offset: [0, 0.75, 0],
+          isTrigger: true,
+        }),
+      ];
+  }
+}
+
+export function getActiveScene(project: VoksaProject): Scene {
+  const found = project.scenes.find((s) => s.id === project.activeSceneId);
+  return found ?? project.scenes[0];
+}
+
+function isDescendant(
+  scene: Scene,
+  ancestorId: string,
+  candidateId: string
+): boolean {
+  let cursor: string | null = candidateId;
+  let guard = 0;
+  while (cursor && guard < 512) {
+    if (cursor === ancestorId) return true;
+    const node: EntityNode | undefined = scene.entities[cursor];
+    cursor = node ? node.parentId : null;
+    guard += 1;
+  }
+  return false;
+}
+
+function collectSubtreeIds(scene: Scene, rootId: string): string[] {
+  const result: string[] = [];
+  const stack = [rootId];
+  const seen = new Set<string>();
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const node = scene.entities[id];
+    if (!node) continue;
+    result.push(id);
+    for (let i = node.childIds.length - 1; i >= 0; i--) {
+      stack.push(node.childIds[i]);
+    }
+  }
+  return result;
+}
+
+function removeFromParentList(scene: Scene, entity: EntityNode): void {
+  if (entity.parentId) {
+    const parent = scene.entities[entity.parentId];
+    if (parent) {
+      parent.childIds = parent.childIds.filter((id) => id !== entity.id);
+    }
+  } else {
+    scene.rootIds = scene.rootIds.filter((id) => id !== entity.id);
+  }
+}
+
+function defaultTransformForPreset(preset?: EntityPreset): Partial<Transform> {
+  switch (preset) {
+    case 'directionalLight':
+      return { position: [5, 8, 6], rotation: [-45, 35, 0] };
+    case 'pointLight':
+      return { position: [0, 2.5, 0] };
+    case 'camera':
+      return { position: [0, 3, 8], rotation: [-18, 0, 0] };
+    case 'mesh3d':
+      return { position: [0, 0.5, 0] };
+    default:
+      return {};
+  }
+}
+
+export function executeSceneCommands(
+  currentProject: VoksaProject,
+  commands: SceneCommand[]
+): SceneCommandResult {
+  if (commands.length === 0) {
+    return {
+      project: currentProject,
+      changed: false,
+      createdEntityIds: [],
+      createdAssetIds: [],
+      errors: [],
+    };
+  }
+
+  const next = cloneProject(currentProject);
+  let changed = false;
+  const createdEntityIds: string[] = [];
+  const createdAssetIds: string[] = [];
+  const errors: string[] = [];
+  let createdSceneId: string | undefined;
+  let selectedEntityIdOverride: string | null | undefined;
+
+  for (const cmd of commands) {
+    const scene = getActiveScene(next);
+
+    switch (cmd.type) {
+      case 'CREATE_ENTITY': {
+        const entityId = cmd.entityId?.trim() || generateId('ent');
+        if (scene.entities[entityId]) {
+          errors.push(`Entity '${entityId}' already exists.`);
+          break;
+        }
+        const parentId =
+          cmd.parentId && scene.entities[cmd.parentId] ? cmd.parentId : null;
+        const presetComponents = cmd.preset
+          ? createComponentsForPreset(cmd.preset, cmd.assetId, scene.cameraMode)
+          : [];
+        const mergedComponents = cmd.components
+          ? cmd.components.map((c) => ({
+              ...c,
+              id: c.id || generateId('cmp'),
+            }))
+          : presetComponents;
+
+        const basePresetTransform = defaultTransformForPreset(cmd.preset);
+        const transform = createDefaultTransform({
+          ...basePresetTransform,
+          ...cmd.transform,
+        });
+
+        const node: EntityNode = {
+          id: entityId,
+          name: cmd.name.trim() || 'Entity',
+          parentId,
+          childIds: [],
+          visible: true,
+          locked: false,
+          transform,
+          components: mergedComponents,
+        };
+
+        scene.entities[entityId] = node;
+        if (parentId) {
+          scene.entities[parentId].childIds.push(entityId);
+        } else {
+          scene.rootIds.push(entityId);
+        }
+
+        createdEntityIds.push(entityId);
+        selectedEntityIdOverride = entityId;
+        changed = true;
+        break;
+      }
+
+      case 'DELETE_ENTITY': {
+        const target = scene.entities[cmd.entityId];
+        if (!target) {
+          errors.push(`Entity '${cmd.entityId}' not found.`);
+          break;
+        }
+        removeFromParentList(scene, target);
+        const toDelete = collectSubtreeIds(scene, target.id);
+        for (const id of toDelete) {
+          delete scene.entities[id];
+        }
+        selectedEntityIdOverride = null;
+        changed = true;
+        break;
+      }
+
+      case 'UPDATE_ENTITY': {
+        const target = scene.entities[cmd.entityId];
+        if (!target) {
+          errors.push(`Entity '${cmd.entityId}' not found.`);
+          break;
+        }
+        if (typeof cmd.patch.name === 'string') {
+          const trimmed = cmd.patch.name.trim();
+          if (trimmed && trimmed !== target.name) {
+            target.name = trimmed;
+            changed = true;
+          }
+        }
+        if (
+          typeof cmd.patch.visible === 'boolean' &&
+          cmd.patch.visible !== target.visible
+        ) {
+          target.visible = cmd.patch.visible;
+          changed = true;
+        }
+        if (
+          typeof cmd.patch.locked === 'boolean' &&
+          cmd.patch.locked !== target.locked
+        ) {
+          target.locked = cmd.patch.locked;
+          changed = true;
+        }
+        break;
+      }
+
+      case 'REPARENT_ENTITY': {
+        const target = scene.entities[cmd.entityId];
+        if (!target) {
+          errors.push(`Entity '${cmd.entityId}' not found.`);
+          break;
+        }
+        const newParentId = cmd.newParentId ?? null;
+        if (newParentId !== null) {
+          if (!scene.entities[newParentId]) {
+            errors.push(`Target parent '${newParentId}' not found.`);
+            break;
+          }
+          if (
+            newParentId === target.id ||
+            isDescendant(scene, target.id, newParentId)
+          ) {
+            errors.push(
+              `Cannot reparent '${target.id}' under itself or its descendant '${newParentId}'.`
+            );
+            break;
+          }
+        }
+
+        removeFromParentList(scene, target);
+        target.parentId = newParentId;
+        const destList = newParentId
+          ? scene.entities[newParentId].childIds
+          : scene.rootIds;
+        const insertIdx =
+          typeof cmd.index === 'number'
+            ? Math.max(0, Math.min(destList.length, Math.trunc(cmd.index)))
+            : destList.length;
+        destList.splice(insertIdx, 0, target.id);
+        changed = true;
+        break;
+      }
+
+      case 'UPDATE_TRANSFORM': {
+        const target = scene.entities[cmd.entityId];
+        if (!target) {
+          errors.push(`Entity '${cmd.entityId}' not found.`);
+          break;
+        }
+        if (cmd.transform.position) {
+          target.transform.position = [...cmd.transform.position] as Vec3;
+          changed = true;
+        }
+        if (cmd.transform.rotation) {
+          target.transform.rotation = [...cmd.transform.rotation] as Vec3;
+          changed = true;
+        }
+        if (cmd.transform.scale) {
+          target.transform.scale = [...cmd.transform.scale] as Vec3;
+          changed = true;
+        }
+        break;
+      }
+
+      case 'ADD_COMPONENT': {
+        const target = scene.entities[cmd.entityId];
+        if (!target) {
+          errors.push(`Entity '${cmd.entityId}' not found.`);
+          break;
+        }
+        const comp = cmd.component
+          ? { ...cmd.component, id: cmd.component.id || generateId('cmp') }
+          : cmd.componentType
+            ? createDefaultComponent(cmd.componentType)
+            : null;
+        if (!comp) {
+          errors.push('ADD_COMPONENT requires component or componentType.');
+          break;
+        }
+        target.components.push(comp);
+        changed = true;
+        break;
+      }
+
+      case 'UPDATE_COMPONENT': {
+        const target = scene.entities[cmd.entityId];
+        if (!target) {
+          errors.push(`Entity '${cmd.entityId}' not found.`);
+          break;
+        }
+        const idx = target.components.findIndex((c) => c.id === cmd.componentId);
+        if (idx === -1) {
+          errors.push(`Component '${cmd.componentId}' not found.`);
+          break;
+        }
+        const existing = target.components[idx];
+        const safePatch = { ...cmd.patch };
+        delete safePatch.id;
+        delete safePatch.type;
+        target.components[idx] = {
+          ...existing,
+          ...safePatch,
+        } as EntityComponent;
+        changed = true;
+        break;
+      }
+
+      case 'REMOVE_COMPONENT': {
+        const target = scene.entities[cmd.entityId];
+        if (!target) {
+          errors.push(`Entity '${cmd.entityId}' not found.`);
+          break;
+        }
+        const before = target.components.length;
+        target.components = target.components.filter(
+          (c) => c.id !== cmd.componentId
+        );
+        if (target.components.length !== before) {
+          changed = true;
+        } else {
+          errors.push(`Component '${cmd.componentId}' not found.`);
+        }
+        break;
+      }
+
+      case 'PAINT_TILES': {
+        const target = scene.entities[cmd.entityId];
+        if (!target) {
+          errors.push(`Entity '${cmd.entityId}' not found.`);
+          break;
+        }
+        const tilemap = target.components.find(
+          (c): c is TilemapComponent => c.type === 'Tilemap'
+        );
+        if (!tilemap) {
+          errors.push(`Entity '${cmd.entityId}' has no Tilemap component.`);
+          break;
+        }
+        for (const cell of cmd.cells) {
+          const key = `${Math.trunc(cell.x)},${Math.trunc(cell.y)},${Math.trunc(cell.z ?? 0)}`;
+          if (cell.tileId === null) {
+            if (key in tilemap.tiles) {
+              delete tilemap.tiles[key];
+              changed = true;
+            }
+          } else if (tilemap.tiles[key] !== cell.tileId) {
+            tilemap.tiles[key] = cell.tileId;
+            changed = true;
+          }
+        }
+        break;
+      }
+
+      case 'IMPORT_ASSET': {
+        const assetId = cmd.asset.id || generateId('asset');
+        next.assets[assetId] = { ...cmd.asset, id: assetId };
+        createdAssetIds.push(assetId);
+        changed = true;
+        break;
+      }
+
+      case 'DELETE_ASSET': {
+        if (!next.assets[cmd.assetId]) {
+          errors.push(`Asset '${cmd.assetId}' not found.`);
+          break;
+        }
+        delete next.assets[cmd.assetId];
+        for (const s of next.scenes) {
+          for (const ent of Object.values(s.entities)) {
+            for (const comp of ent.components) {
+              if ('assetId' in comp && comp.assetId === cmd.assetId) {
+                comp.assetId = null;
+              }
+            }
+          }
+        }
+        changed = true;
+        break;
+      }
+
+      case 'CREATE_SCENE': {
+        const sceneId = cmd.sceneId?.trim() || generateId('scene');
+        if (next.scenes.some((s) => s.id === sceneId)) {
+          errors.push(`Scene '${sceneId}' already exists.`);
+          break;
+        }
+        const newScene: Scene = {
+          id: sceneId,
+          name: cmd.name.trim() || `Scene ${next.scenes.length + 1}`,
+          cameraMode: cmd.cameraMode ?? '2.5D',
+          backgroundColor: '#101219',
+          ambientLightColor: '#a9b6d4',
+          ambientLightIntensity: 0.65,
+          rootIds: [],
+          entities: {},
+        };
+        next.scenes.push(newScene);
+        next.activeSceneId = sceneId;
+        createdSceneId = sceneId;
+        selectedEntityIdOverride = null;
+        changed = true;
+        break;
+      }
+
+      case 'SWITCH_SCENE': {
+        if (!next.scenes.some((s) => s.id === cmd.sceneId)) {
+          errors.push(`Scene '${cmd.sceneId}' not found.`);
+          break;
+        }
+        if (next.activeSceneId !== cmd.sceneId) {
+          next.activeSceneId = cmd.sceneId;
+          selectedEntityIdOverride = null;
+          changed = true;
+        }
+        break;
+      }
+
+      case 'UPDATE_SCENE': {
+        const targetScene = cmd.sceneId
+          ? next.scenes.find((s) => s.id === cmd.sceneId)
+          : scene;
+        if (!targetScene) {
+          errors.push(`Scene '${cmd.sceneId}' not found.`);
+          break;
+        }
+        if (typeof cmd.patch.name === 'string' && cmd.patch.name.trim()) {
+          targetScene.name = cmd.patch.name.trim();
+          changed = true;
+        }
+        if (cmd.patch.cameraMode) {
+          targetScene.cameraMode = cmd.patch.cameraMode;
+          changed = true;
+        }
+        if (typeof cmd.patch.backgroundColor === 'string') {
+          targetScene.backgroundColor = cmd.patch.backgroundColor;
+          changed = true;
+        }
+        if (typeof cmd.patch.ambientLightColor === 'string') {
+          targetScene.ambientLightColor = cmd.patch.ambientLightColor;
+          changed = true;
+        }
+        if (typeof cmd.patch.ambientLightIntensity === 'number') {
+          targetScene.ambientLightIntensity = Math.max(
+            0,
+            Math.min(5, cmd.patch.ambientLightIntensity)
+          );
+          changed = true;
+        }
+        break;
+      }
+
+      case 'UPDATE_PROJECT_SETTINGS': {
+        if (typeof cmd.name === 'string' && cmd.name.trim()) {
+          next.name = cmd.name.trim();
+          changed = true;
+        }
+        if (cmd.patch) {
+          next.settings = {
+            ...next.settings,
+            ...cmd.patch,
+          };
+          changed = true;
+        }
+        break;
+      }
+    }
+  }
+
+  return {
+    project: changed ? next : currentProject,
+    changed,
+    createdEntityIds,
+    createdSceneId,
+    createdAssetIds,
+    selectedEntityIdOverride,
+    errors,
+  };
+}

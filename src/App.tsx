@@ -1,0 +1,102 @@
+import { useEffect } from 'react';
+import { AICopilotDrawer } from './components/AICopilotDrawer';
+import { BottomDock } from './components/BottomDock';
+import { HierarchyPanel } from './components/HierarchyPanel';
+import { InspectorPanel } from './components/InspectorPanel';
+import { TopHeaderBar } from './components/TopHeaderBar';
+import { ViewportCanvas } from './components/ViewportCanvas';
+import { useEngineStore } from './store/useEngineStore';
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  );
+}
+
+export function App() {
+  const hydrateFromAutosave = useEngineStore((s) => s.hydrateFromAutosave);
+
+  useEffect(() => {
+    void hydrateFromAutosave();
+  }, [hydrateFromAutosave]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target)) return;
+
+      const state = useEngineStore.getState();
+      const ctrl = e.ctrlKey || e.metaKey;
+
+      if (ctrl && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) state.redo();
+        else state.undo();
+        return;
+      }
+
+      if (ctrl && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        state.redo();
+        return;
+      }
+
+      if (ctrl) return;
+
+      switch (e.key.toLowerCase()) {
+        case 'q':
+          state.setGizmoMode('select');
+          break;
+        case 'w':
+          state.setGizmoMode('translate');
+          break;
+        case 'e':
+          state.setGizmoMode('rotate');
+          break;
+        case 'r':
+          state.setGizmoMode('scale');
+          break;
+        case 'f':
+          state.triggerFocus();
+          break;
+        case 'delete':
+        case 'backspace':
+          if (state.selectedEntityId && state.playState === 'stopped') {
+            e.preventDefault();
+            state.executeCommands(
+              [{ type: 'DELETE_ENTITY', entityId: state.selectedEntityId }],
+              'Deleted selected entity.'
+            );
+          }
+          break;
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  return (
+    <div className="h-screen w-screen flex flex-col bg-[#121318] text-[#e3e2e8] overflow-hidden">
+      <TopHeaderBar />
+
+      <div className="flex-1 flex min-h-0 min-w-0">
+        <HierarchyPanel />
+
+        <div className="flex-1 flex flex-col min-w-0 min-h-0">
+          <ViewportCanvas />
+          <BottomDock />
+        </div>
+
+        <InspectorPanel />
+        <AICopilotDrawer />
+      </div>
+    </div>
+  );
+}
+
+export default App;

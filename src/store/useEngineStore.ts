@@ -1,0 +1,278 @@
+import { create } from 'zustand';
+import {
+  cloneProject,
+  executeSceneCommands,
+  getActiveScene,
+} from '../engine/commandDispatcher';
+import { createStarterProject } from '../engine/projectFactory';
+import {
+  loadProjectFromIndexedDb,
+  saveProjectToIndexedDb,
+} from '../engine/projectSerializer';
+import type { PlayState } from '../runtime/SceneViewportRuntime';
+import type { SceneCommand, SceneCommandResult } from '../types/commands';
+import type { CameraMode, GizmoMode, VoksaProject } from '../types/project';
+import { useConsoleStore } from './useConsoleStore';
+
+export type BottomDockTab = 'assets' | 'tilemap' | 'console';
+
+const MAX_UNDO_HISTORY = 80;
+let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleAutosave(project: VoksaProject): void {
+  if (autosaveTimer) clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(() => {
+    void saveProjectToIndexedDb(project);
+  }, 600);
+}
+
+interface EngineStoreState {
+  project: VoksaProject;
+  runtimeProject: VoksaProject | null;
+  past: VoksaProject[];
+  future: VoksaProject[];
+  selectedEntityId: string | null;
+  gizmoMode: GizmoMode;
+  playState: PlayState;
+  stepSignal: number;
+  focusSignal: number;
+  bottomTab: BottomDockTab;
+  aiDrawerOpen: boolean;
+  stats: { fps: number; entities: number; drawCalls: number };
+
+  executeCommands: (commands: SceneCommand[], logLabel?: string) => SceneCommandResult;
+  undo: () => void;
+  redo: () => void;
+  selectEntity: (entityId: string | null) => void;
+  setGizmoMode: (mode: GizmoMode) => void;
+  setCameraMode: (mode: CameraMode) => void;
+  setBottomTab: (tab: BottomDockTab) => void;
+  toggleAiDrawer: () => void;
+  setStats: (stats: { fps: number; entities: number; drawCalls: number }) => void;
+  triggerFocus: () => void;
+
+  play: () => void;
+  pause: () => void;
+  stop: () => void;
+  step: () => void;
+
+  loadProject: (project: VoksaProject, sourceLabel?: string) => void;
+  resetStarterProject: () => void;
+  hydrateFromAutosave: () => Promise<void>;
+}
+
+const initialProject = createStarterProject();
+
+export const useEngineStore = create<EngineStoreState>((set, get) => ({
+  project: initialProject,
+  runtimeProject: null,
+  past: [],
+  future: [],
+  selectedEntityId: 'ent_hero_sprite',
+  gizmoMode: 'translate',
+  playState: 'stopped',
+  stepSignal: 0,
+  focusSignal: 0,
+  bottomTab: 'assets',
+  aiDrawerOpen: false,
+  stats: { fps: 60, entities: 7, drawCalls: 0 },
+
+  executeCommands: (commands, logLabel) => {
+    const state = get();
+    const isLiveRuntime = state.playState !== 'stopped' && state.runtimeProject !== null;
+    const baseProject = isLiveRuntime ? state.runtimeProject! : state.project;
+    const result = executeSceneCommands(baseProject, commands);
+
+    if (result.errors.length > 0) {
+      for (const err of result.errors) {
+        useConsoleStore.getState().log('warn', 'Dispatcher', err);
+      }
+    }
+
+    if (!result.changed) {
+      return result;
+    }
+
+    if (isLiveRuntime) {
+      set((s) => ({
+        runtimeProject: result.project,
+        selectedEntityId:
+          result.selectedEntityIdOverride !== undefined
+            ? result.selectedEntityIdOverride
+            : s.selectedEntityId,
+      }));
+    } else {
+      const nextPast = [...state.past.slice(-(MAX_UNDO_HISTORY - 1)), state.project];
+      set((s) => ({
+        project: result.project,
+        past: nextPast,
+        future: [],
+        selectedEntityId:
+          result.selectedEntityIdOverride !== undefined
+            ? result.selectedEntityIdOverride
+            : s.selectedEntityId,
+      }));
+      scheduleAutosave(result.project);
+    }
+
+    if (logLabel) {
+      useConsoleStore.getState().log('info', 'Scene', logLabel);
+    }
+
+    return result;
+  },
+
+  undo: () => {
+    const state = get();
+    if (state.playState !== 'stopped' || state.past.length === 0) return;
+    const previous = state.past[state.past.length - 1];
+    const nextPast = state.past.slice(0, -1);
+    const activeScene = getActiveScene(previous);
+    const keepSelection =
+      state.selectedEntityId && activeScene.entities[state.selectedEntityId]
+        ? state.selectedEntityId
+        : null;
+
+    set({
+      project: previous,
+      past: nextPast,
+      future: [state.project, ...state.future.slice(0, MAX_UNDO_HISTORY - 1)],
+      selectedEntityId: keepSelection,
+    });
+    scheduleAutosave(previous);
+    useConsoleStore.getState().log('info', 'History', 'Undo applied.');
+  },
+
+  redo: () => {
+    const state = get();
+    if (state.playState !== 'stopped' || state.future.length === 0) return;
+    const nextProj = state.future[0];
+    const nextFuture = state.future.slice(1);
+    const activeScene = getActiveScene(nextProj);
+    const keepSelection =
+      state.selectedEntityId && activeScene.entities[state.selectedEntityId]
+        ? state.selectedEntityId
+        : null;
+
+    set({
+      project: nextProj,
+      past: [...state.past, state.project],
+      future: nextFuture,
+      selectedEntityId: keepSelection,
+    });
+    scheduleAutosave(nextProj);
+    useConsoleStore.getState().log('info', 'History', 'Redo applied.');
+  },
+
+  selectEntity: (entityId) => set({ selectedEntityId: entityId }),
+
+  setGizmoMode: (mode) => set({ gizmoMode: mode }),
+
+  setCameraMode: (mode) => {
+    get().executeCommands(
+      [{ type: 'UPDATE_SCENE', patch: { cameraMode: mode } }],
+      `Switched viewport camera mode to ${mode}.`
+    );
+  },
+
+  setBottomTab: (tab) => set({ bottomTab: tab }),
+
+  toggleAiDrawer: () => set((s) => ({ aiDrawerOpen: !s.aiDrawerOpen })),
+
+  setStats: (stats) => set({ stats }),
+
+  triggerFocus: () => set((s) => ({ focusSignal: s.focusSignal + 1 })),
+
+  play: () => {
+    const state = get();
+    if (state.playState === 'playing') return;
+    if (state.playState === 'paused') {
+      set({ playState: 'playing' });
+      useConsoleStore.getState().log('info', 'Runtime', 'Resumed Play Mode.');
+      return;
+    }
+    const cloned = cloneProject(state.project);
+    set({
+      runtimeProject: cloned,
+      playState: 'playing',
+    });
+    useConsoleStore
+      .getState()
+      .log('info', 'Runtime', 'Entered isolated Play Mode (editor scene snapshot locked).');
+  },
+
+  pause: () => {
+    const state = get();
+    if (state.playState === 'playing') {
+      set({ playState: 'paused' });
+      useConsoleStore.getState().log('info', 'Runtime', 'Paused Play Mode.');
+    } else if (state.playState === 'paused') {
+      set({ playState: 'playing' });
+      useConsoleStore.getState().log('info', 'Runtime', 'Resumed Play Mode.');
+    }
+  },
+
+  stop: () => {
+    const state = get();
+    if (state.playState === 'stopped') return;
+    set({
+      runtimeProject: null,
+      playState: 'stopped',
+    });
+    useConsoleStore
+      .getState()
+      .log('info', 'Runtime', 'Stopped Play Mode — restored exact pre-play scene.');
+  },
+
+  step: () => {
+    const state = get();
+    if (state.playState === 'stopped') {
+      const cloned = cloneProject(state.project);
+      set({
+        runtimeProject: cloned,
+        playState: 'paused',
+        stepSignal: state.stepSignal + 1,
+      });
+      useConsoleStore.getState().log('info', 'Runtime', 'Stepped 1 frame (paused).');
+      return;
+    }
+    set({
+      playState: 'paused',
+      stepSignal: state.stepSignal + 1,
+    });
+  },
+
+  loadProject: (project, sourceLabel = 'Project loaded') => {
+    const activeScene = getActiveScene(project);
+    const firstId = activeScene.rootIds[0] ?? null;
+    set({
+      project,
+      runtimeProject: null,
+      past: [],
+      future: [],
+      playState: 'stopped',
+      selectedEntityId: firstId,
+    });
+    scheduleAutosave(project);
+    useConsoleStore.getState().log('info', 'Project', `${sourceLabel}: "${project.name}".`);
+  },
+
+  resetStarterProject: () => {
+    const fresh = createStarterProject();
+    get().loadProject(fresh, 'Reset to Forge Sanctum Demo');
+  },
+
+  hydrateFromAutosave: async () => {
+    const saved = await loadProjectFromIndexedDb();
+    if (saved) {
+      const activeScene = getActiveScene(saved);
+      set({
+        project: saved,
+        selectedEntityId: activeScene.rootIds[0] ?? null,
+      });
+      useConsoleStore
+        .getState()
+        .log('info', 'Storage', `Restored IndexedDB autosave "${saved.name}".`);
+    }
+  },
+}));

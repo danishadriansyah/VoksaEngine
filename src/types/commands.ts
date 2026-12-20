@@ -1,0 +1,118 @@
+import type { ComponentType, EntityComponent } from './components';
+import type {
+  AssetRecord,
+  CameraMode,
+  EntityPreset,
+  ProjectSettings,
+  Transform,
+  VoksaProject,
+} from './project';
+
+export interface TilePaintCell {
+  x: number;
+  y: number;
+  z?: number;
+  tileId: number | null;
+}
+
+export type SceneCommand =
+  | {
+      type: 'CREATE_ENTITY';
+      entityId?: string;
+      name: string;
+      parentId?: string | null;
+      preset?: EntityPreset;
+      transform?: Partial<Transform>;
+      components?: EntityComponent[];
+      assetId?: string;
+    }
+  | {
+      type: 'DELETE_ENTITY';
+      entityId: string;
+    }
+  | {
+      type: 'UPDATE_ENTITY';
+      entityId: string;
+      patch: {
+        name?: string;
+        visible?: boolean;
+        locked?: boolean;
+      };
+    }
+  | {
+      type: 'REPARENT_ENTITY';
+      entityId: string;
+      newParentId: string | null;
+      index?: number;
+    }
+  | {
+      type: 'UPDATE_TRANSFORM';
+      entityId: string;
+      transform: Partial<Transform>;
+    }
+  | {
+      type: 'ADD_COMPONENT';
+      entityId: string;
+      componentType?: ComponentType;
+      component?: EntityComponent;
+    }
+  | {
+      type: 'UPDATE_COMPONENT';
+      entityId: string;
+      componentId: string;
+      patch: Record<string, unknown>;
+    }
+  | {
+      type: 'REMOVE_COMPONENT';
+      entityId: string;
+      componentId: string;
+    }
+  | {
+      type: 'PAINT_TILES';
+      entityId: string;
+      cells: TilePaintCell[];
+    }
+  | {
+      type: 'IMPORT_ASSET';
+      asset: AssetRecord;
+    }
+  | {
+      type: 'DELETE_ASSET';
+      assetId: string;
+    }
+  | {
+      type: 'CREATE_SCENE';
+      sceneId?: string;
+      name: string;
+      cameraMode?: CameraMode;
+    }
+  | {
+      type: 'SWITCH_SCENE';
+      sceneId: string;
+    }
+  | {
+      type: 'UPDATE_SCENE';
+      sceneId?: string;
+      patch: {
+        name?: string;
+        cameraMode?: CameraMode;
+        backgroundColor?: string;
+        ambientLightColor?: string;
+        ambientLightIntensity?: number;
+      };
+    }
+  | {
+      type: 'UPDATE_PROJECT_SETTINGS';
+      name?: string;
+      patch?: Partial<ProjectSettings>;
+    };
+
+export interface SceneCommandResult {
+  project: VoksaProject;
+  changed: boolean;
+  createdEntityIds: string[];
+  createdSceneId?: string;
+  createdAssetIds: string[];
+  selectedEntityIdOverride?: string | null;
+  errors: string[];
+}

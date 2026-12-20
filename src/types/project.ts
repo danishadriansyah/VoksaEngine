@@ -1,0 +1,142 @@
+import type { EntityComponent } from './components';
+
+export type Vec3 = [number, number, number];
+
+export type CameraMode = '2D' | '2.5D' | '3D';
+
+export type GizmoMode = 'select' | 'translate' | 'rotate' | 'scale';
+
+export interface Transform {
+  position: Vec3;
+  /** Euler angles in degrees [x, y, z] */
+  rotation: Vec3;
+  scale: Vec3;
+}
+
+/** Exact flat JSON schema exported by Voksa Pixel (`spritesheet.json`) */
+export interface VoksaSpritesheetFrame {
+  index: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  durationMs: number;
+}
+
+export interface VoksaSpritesheetTag {
+  name: string;
+  from: number;
+  to: number;
+}
+
+export interface VoksaSpritesheetMeta {
+  image: string;
+  tileWidth: number;
+  tileHeight: number;
+  columns: number;
+  totalFrames: number;
+  padding: number;
+}
+
+export interface VoksaSpritesheetMetadata {
+  meta: VoksaSpritesheetMeta;
+  frames: VoksaSpritesheetFrame[];
+  tags: VoksaSpritesheetTag[];
+}
+
+export type AssetKind = 'spritesheet' | 'texture' | 'model3d' | 'audio';
+
+interface BaseAssetRecord {
+  id: string;
+  name: string;
+  kind: AssetKind;
+  sourceFilename?: string;
+  importedAt: number;
+}
+
+export interface SpritesheetAsset extends BaseAssetRecord {
+  kind: 'spritesheet';
+  imageDataUrl: string;
+  sheetWidth: number;
+  sheetHeight: number;
+  metadata: VoksaSpritesheetMetadata;
+}
+
+export interface TextureAsset extends BaseAssetRecord {
+  kind: 'texture';
+  imageDataUrl: string;
+  width: number;
+  height: number;
+}
+
+export interface Model3DAsset extends BaseAssetRecord {
+  kind: 'model3d';
+  dataUrl: string;
+  format: 'glb' | 'gltf';
+}
+
+export interface AudioAsset extends BaseAssetRecord {
+  kind: 'audio';
+  dataUrl: string;
+  mimeType: string;
+}
+
+export type AssetRecord =
+  | SpritesheetAsset
+  | TextureAsset
+  | Model3DAsset
+  | AudioAsset;
+
+export type EntityPreset =
+  | 'empty'
+  | 'sprite2d'
+  | 'billboard25d'
+  | 'mesh3d'
+  | 'tilemap'
+  | 'camera'
+  | 'directionalLight'
+  | 'pointLight'
+  | 'trigger';
+
+export interface EntityNode {
+  id: string;
+  name: string;
+  parentId: string | null;
+  childIds: string[];
+  visible: boolean;
+  locked: boolean;
+  transform: Transform;
+  components: EntityComponent[];
+}
+
+export interface Scene {
+  id: string;
+  name: string;
+  cameraMode: CameraMode;
+  backgroundColor: string;
+  ambientLightColor: string;
+  ambientLightIntensity: number;
+  rootIds: string[];
+  entities: Record<string, EntityNode>;
+}
+
+export interface ProjectSettings {
+  pixelsPerUnit: number;
+  gridSnap: boolean;
+  snapSize: number;
+  rotationSnapDeg: number;
+  scaleSnap: number;
+  showGrid: boolean;
+  showAxes: boolean;
+  gravity: number;
+}
+
+export interface VoksaProject {
+  version: 1;
+  id: string;
+  name: string;
+  activeSceneId: string;
+  scenes: Scene[];
+  assets: Record<string, AssetRecord>;
+  settings: ProjectSettings;
+}

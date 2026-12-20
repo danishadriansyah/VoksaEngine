@@ -1,0 +1,32 @@
+# Dependencies & lockfiles (generate via `npm install`)
+node_modules/
+package-lock.json
+
+# Build outputs & caches (generate via `npm run build`)
+dist/
+*.tsbuildinfo
+.vite/
+.wrangler/
+coverage/
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+.dev.vars
+
+# Logs & debug files
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+*.log
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+.idea/
+.vscode/*
+!.vscode/extensions.json
