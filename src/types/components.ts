@@ -61,6 +61,10 @@ export interface SpriteRendererComponent extends BaseComponent {
   opacity: number;
   billboard: BillboardMode;
   lit: boolean;
+  /** Enable tangent-space 2D normal map lighting on lit sprites (HD-2D) */
+  useNormalMap?: boolean;
+  /** Normal map relief intensity (0.1..3.0, default 1.2) */
+  normalScale?: number;
   castShadow: boolean;
   receiveShadow: boolean;
   pivotY: SpritePivotY;

@@ -134,6 +134,8 @@ export function createDefaultComponent(
         opacity: 1,
         billboard: 'none',
         lit: true,
+        useNormalMap: true,
+        normalScale: 1.2,
         castShadow: true,
         receiveShadow: true,
         pivotY: 'bottom',

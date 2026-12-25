@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getOrGenerateNormalMapDataUrl } from '../engine/normalMapGenerator';
 import {
   computeFrameUv,
   resolveTagFrameRange,
@@ -21,13 +22,16 @@ import type { TextureCache } from './TextureCache';
 export class Sprite25DInstance {
   readonly mesh: THREE.Mesh;
   private texture: THREE.Texture | null = null;
+  private normalTexture: THREE.Texture | null = null;
   private depthMaterial: THREE.MeshDepthMaterial | null = null;
   private asset: SpritesheetAsset | TextureAsset | null = null;
   private component: SpriteRendererComponent;
   private frameIndex = 0;
   private elapsedMs = 0;
   private textureVersion = 0;
+  private normalVersion = 0;
   private lastAssetSignature = '';
+  private lastNormalSignature = '';
   private lastActiveTag = '';
   private lastGeomSignature = '';
   private lastLit = true;
@@ -85,6 +89,17 @@ export class Sprite25DInstance {
       ? `${validAsset.id}:${validAsset.importedAt}:${validAsset.imageDataUrl.length}`
       : 'none';
 
+    const wantsNormal = Boolean(
+      validAsset && component.lit && component.useNormalMap !== false
+    );
+    const normalSig = wantsNormal && validAsset
+      ? `${validAsset.id}:${validAsset.importedAt}:${
+          validAsset.normalMapDataUrl
+            ? `baked:${validAsset.normalMapDataUrl.length}:${validAsset.normalMapDataUrl.slice(-16)}`
+            : `auto:${validAsset.imageDataUrl.length}`
+        }`
+      : 'off';
+
     if (assetSig !== this.lastAssetSignature) {
       this.lastAssetSignature = assetSig;
       this.lastLit = component.lit;
@@ -96,11 +111,56 @@ export class Sprite25DInstance {
       this.syncMaterialProps();
     }
 
+    if (normalSig !== this.lastNormalSignature) {
+      this.lastNormalSignature = normalSig;
+      this.loadNormalMapTexture(wantsNormal ? validAsset : null, textureCache);
+    }
+
     this.updateDimensions();
     this.applyCurrentFrameUv();
 
     this.mesh.castShadow = component.castShadow;
     this.mesh.receiveShadow = component.receiveShadow;
+  }
+
+  private loadNormalMapTexture(
+    asset: SpritesheetAsset | TextureAsset | null,
+    textureCache: TextureCache
+  ): void {
+    const version = ++this.normalVersion;
+    if (!asset) {
+      this.disposeNormalTexture();
+      this.syncMaterialProps();
+      return;
+    }
+
+    const resolveDataUrl = asset.normalMapDataUrl
+      ? Promise.resolve({
+          cacheKey: asset.id,
+          dataUrl: asset.normalMapDataUrl,
+        })
+      : getOrGenerateNormalMapDataUrl(asset.imageDataUrl).then((dataUrl) => ({
+          cacheKey: `${asset.id}:auto`,
+          dataUrl,
+        }));
+
+    resolveDataUrl
+      .then(({ cacheKey, dataUrl }) =>
+        textureCache.getNormalMapTextureInstance(cacheKey, dataUrl)
+      )
+      .then((normTex) => {
+        if (version !== this.normalVersion) {
+          normTex.dispose();
+          return;
+        }
+        this.disposeNormalTexture();
+        this.normalTexture = normTex;
+        this.applyCurrentFrameUv();
+        this.syncMaterialProps();
+      })
+      .catch(() => {
+        // Ignore broken normal generation; diffuse lighting remains intact
+      });
   }
 
   private loadAssetTexture(
@@ -149,10 +209,17 @@ export class Sprite25DInstance {
     const transparent = comp.opacity < 0.999;
 
     if (comp.lit) {
+      const useNormal = comp.useNormalMap !== false && Boolean(this.normalTexture);
+      const scale = Math.max(0.05, comp.normalScale ?? 1.2);
       return new THREE.MeshStandardMaterial({
         map,
+        normalMap: useNormal ? this.normalTexture : null,
+        normalScale: new THREE.Vector2(
+          comp.flipX ? -scale : scale,
+          comp.flipY ? -scale : scale
+        ),
         color,
-        roughness: 0.92,
+        roughness: useNormal ? 0.78 : 0.92,
         metalness: 0.0,
         alphaTest: map ? 0.5 : 0,
         transparent,
@@ -222,6 +289,20 @@ export class Sprite25DInstance {
     mat.opacity = this.component.opacity;
     mat.transparent = this.component.opacity < 0.999;
     mat.alphaTest = this.texture ? 0.5 : 0;
+    if (mat instanceof THREE.MeshStandardMaterial) {
+      const useNormal =
+        this.component.useNormalMap !== false && Boolean(this.normalTexture);
+      const nextNormal = useNormal ? this.normalTexture : null;
+      if (mat.normalMap !== nextNormal) {
+        mat.normalMap = nextNormal;
+      }
+      const scale = Math.max(0.05, this.component.normalScale ?? 1.2);
+      mat.normalScale.set(
+        this.component.flipX ? -scale : scale,
+        this.component.flipY ? -scale : scale
+      );
+      mat.roughness = useNormal ? 0.78 : 0.92;
+    }
     mat.needsUpdate = true;
   }
 
@@ -278,15 +359,21 @@ export class Sprite25DInstance {
       );
       this.texture.repeat.set(uv.repeatX, uv.repeatY);
       this.texture.offset.set(uv.offsetX, uv.offsetY);
+      if (this.normalTexture) {
+        this.normalTexture.repeat.set(uv.repeatX, uv.repeatY);
+        this.normalTexture.offset.set(uv.offsetX, uv.offsetY);
+      }
     } else {
-      this.texture.repeat.set(
-        this.component.flipX ? -1 : 1,
-        this.component.flipY ? -1 : 1
-      );
-      this.texture.offset.set(
-        this.component.flipX ? 1 : 0,
-        this.component.flipY ? 1 : 0
-      );
+      const rx = this.component.flipX ? -1 : 1;
+      const ry = this.component.flipY ? -1 : 1;
+      const ox = this.component.flipX ? 1 : 0;
+      const oy = this.component.flipY ? 1 : 0;
+      this.texture.repeat.set(rx, ry);
+      this.texture.offset.set(ox, oy);
+      if (this.normalTexture) {
+        this.normalTexture.repeat.set(rx, ry);
+        this.normalTexture.offset.set(ox, oy);
+      }
     }
   }
 
@@ -392,8 +479,16 @@ export class Sprite25DInstance {
     }
   }
 
+  private disposeNormalTexture(): void {
+    if (this.normalTexture) {
+      this.normalTexture.dispose();
+      this.normalTexture = null;
+    }
+  }
+
   dispose(): void {
     this.disposeTexture();
+    this.disposeNormalTexture();
     if (this.depthMaterial) {
       this.depthMaterial.dispose();
       this.depthMaterial = null;

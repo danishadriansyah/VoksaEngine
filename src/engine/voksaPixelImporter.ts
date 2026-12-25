@@ -208,8 +208,12 @@ export async function importVoksaPixelZip(
   const metadata = validateVoksaSpritesheetMetadata(JSON.parse(rawJsonText));
 
   const targetImgName = metadata.meta.image.toLowerCase();
+  const isNormalPng = (name: string) =>
+    /(?:^|[_/-])(normal|nrm)\.png$/i.test(name);
+
   const pngEntry =
     entries.find((e) => e.name.toLowerCase().endsWith(targetImgName)) ??
+    entries.find((e) => e.name.toLowerCase().endsWith('.png') && !isNormalPng(e.name)) ??
     entries.find((e) => e.name.toLowerCase().endsWith('.png'));
 
   if (!pngEntry) {
@@ -220,6 +224,16 @@ export async function importVoksaPixelZip(
 
   const base64 = await pngEntry.async('base64');
   const imageDataUrl = `data:image/png;base64,${base64}`;
+
+  const normalEntry = entries.find(
+    (e) =>
+      e !== pngEntry &&
+      (e.name.toLowerCase().endsWith('spritesheet_normal.png') ||
+        isNormalPng(e.name))
+  );
+  const normalMapDataUrl = normalEntry
+    ? `data:image/png;base64,${await normalEntry.async('base64')}`
+    : undefined;
 
   let sheetWidth = 0;
   let sheetHeight = 0;
@@ -238,6 +252,7 @@ export async function importVoksaPixelZip(
     name: cleanAssetName(filename),
     kind: 'spritesheet',
     imageDataUrl,
+    ...(normalMapDataUrl ? { normalMapDataUrl } : {}),
     sheetWidth,
     sheetHeight,
     metadata,

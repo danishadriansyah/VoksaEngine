@@ -34,6 +34,7 @@ import {
   generateId,
   getActiveScene,
 } from '../engine/commandDispatcher';
+import { generateNormalMapDataUrlFromImage } from '../engine/normalMapGenerator';
 import {
   getEffectiveTilemapLayers,
   makeTileKey,
@@ -315,6 +316,7 @@ export function InspectorPanel() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSearch, setPickerSearch] = useState('');
   const [selectedAnimFrame, setSelectedAnimFrame] = useState(0);
+  const [bakingNormalAssetId, setBakingNormalAssetId] = useState<string | null>(null);
 
   const scene = getActiveScene(project);
   const entity = selectedEntityId ? scene.entities[selectedEntityId] : null;
@@ -1324,6 +1326,134 @@ export function InspectorPanel() {
                 </label>
               ))}
             </div>
+
+            {/* Phase 15: HD-2D Normal Map Dynamic Lighting */}
+            {linked && (linked.kind === 'spritesheet' || linked.kind === 'texture') && (
+              <div className="border-t border-[#2f3035] pt-2 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-1.5 text-[11px] text-[#e3e2e8] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={comp.useNormalMap !== false}
+                      disabled={!comp.lit}
+                      onChange={(e) =>
+                        patchComponent(comp.id, { useNormalMap: e.target.checked })
+                      }
+                      className="accent-[#5cd6ed]"
+                    />
+                    <span className={!comp.lit ? 'text-[#76767d]' : ''}>
+                      HD-2D Normal Map
+                    </span>
+                  </label>
+                  <span
+                    className={`px-1.5 py-0.5 rounded font-mono text-[9px] border ${
+                      linked.normalMapDataUrl
+                        ? 'bg-[#4ade80]/10 border-[#4ade80]/40 text-[#4ade80]'
+                        : 'bg-[#5cd6ed]/10 border-[#5cd6ed]/40 text-[#5cd6ed]'
+                    }`}
+                  >
+                    {linked.normalMapDataUrl ? 'Baked' : 'Auto Sobel'}
+                  </span>
+                </div>
+
+                {!comp.lit && (
+                  <p className="text-[10px] text-[#76767d]">
+                    Enable <span className="text-[#b4b3bc]">Lit (2.5D)</span> above to receive dynamic normal-mapped light.
+                  </p>
+                )}
+
+                {comp.lit && comp.useNormalMap !== false && (
+                  <div className="space-y-2">
+                    <label className="block space-y-1">
+                      <div className="flex items-center justify-between text-[10px] text-[#b4b3bc]">
+                        <span>Normal Relief Depth</span>
+                        <span className="font-mono text-[#e3e2e8]">
+                          {(comp.normalScale ?? 1.2).toFixed(1)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.2}
+                        max={3.0}
+                        step={0.1}
+                        value={comp.normalScale ?? 1.2}
+                        onChange={(e) =>
+                          patchComponent(comp.id, {
+                            normalScale: parseFloat(e.target.value) || 1.2,
+                          })
+                        }
+                        className="w-full accent-[#e07a42]"
+                      />
+                    </label>
+
+                    <div className="flex items-center gap-1.5">
+                      {linked.normalMapDataUrl && (
+                        <img
+                          src={linked.normalMapDataUrl}
+                          alt="Normal Map Preview"
+                          style={{ imageRendering: 'pixelated' }}
+                          className="w-7 h-7 rounded border border-[#2f3035] bg-[#0d0e13] object-contain shrink-0"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        disabled={bakingNormalAssetId === linked.id}
+                        onClick={async () => {
+                          setBakingNormalAssetId(linked.id);
+                          try {
+                            const normalUrl = await generateNormalMapDataUrlFromImage(
+                              linked.imageDataUrl
+                            );
+                            executeCommands([
+                              {
+                                type: 'UPDATE_ASSET',
+                                assetId: linked.id,
+                                patch: {
+                                  normalMapDataUrl: normalUrl,
+                                  importedAt: Date.now(),
+                                },
+                              },
+                            ]);
+                          } catch {
+                            // Ignore canvas bake failures
+                          } finally {
+                            setBakingNormalAssetId(null);
+                          }
+                        }}
+                        className="flex-1 px-2 py-1 rounded text-[10px] font-medium bg-[#292a2f] hover:bg-[#35373e] border border-[#2f3035] text-[#e3e2e8] disabled:opacity-50"
+                      >
+                        {bakingNormalAssetId === linked.id
+                          ? 'Baking...'
+                          : linked.normalMapDataUrl
+                            ? 'Re-Bake Normal Map'
+                            : 'Bake Normal Map to Asset'}
+                      </button>
+                      {linked.normalMapDataUrl && (
+                        <button
+                          type="button"
+                          title="Clear baked normal map (revert to Auto Sobel)"
+                          onClick={() =>
+                            executeCommands([
+                              {
+                                type: 'UPDATE_ASSET',
+                                assetId: linked.id,
+                                patch: {
+                                  normalMapDataUrl: null,
+                                  importedAt: Date.now(),
+                                },
+                              },
+                            ])
+                          }
+                          className="px-2 py-1 rounded text-[10px] bg-[#1e1f24] hover:bg-[#292a2f] border border-[#2f3035] text-[#b4b3bc]"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Phase 6 Frame Animation Event Track */}
             {spritesheet && (

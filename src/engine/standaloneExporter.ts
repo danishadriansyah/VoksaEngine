@@ -403,6 +403,34 @@ function bootGame(sourceProject) {
     return simStates.get(id);
   };
 
+  const buildAutoNormalCanvas = (img) => {
+    const w = img.naturalWidth || img.width || 1, h = img.naturalHeight || img.height || 1;
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = false; ctx.drawImage(img, 0, 0);
+    const src = ctx.getImageData(0, 0, w, h).data;
+    const af = new Float32Array(w * h), hf = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) af[i] = src[i * 4 + 3] / 255;
+    const sa = (x, y) => af[Math.max(0, Math.min(h - 1, y)) * w + Math.max(0, Math.min(w - 1, x))];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x, a = af[i]; if (a <= 0.005) continue;
+      const p = i * 4, lum = (0.299 * src[p] + 0.587 * src[p + 1] + 0.114 * src[p + 2]) / 255;
+      const na = (sa(x-1,y-1)+sa(x,y-1)+sa(x+1,y-1)+sa(x-1,y)+a+sa(x+1,y)+sa(x-1,y+1)+sa(x,y+1)+sa(x+1,y+1))/9;
+      hf[i] = a * (0.25 + 0.75 * (0.35 * lum + 0.65 * (0.42 * lum + 0.58 * na)));
+    }
+    const sh = (x, y) => hf[Math.max(0, Math.min(h - 1, y)) * w + Math.max(0, Math.min(w - 1, x))];
+    const out = ctx.createImageData(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const p = (y * w + x) * 4, a = src[p + 3];
+      if (!a) { out.data[p] = 128; out.data[p+1] = 128; out.data[p+2] = 255; out.data[p+3] = 0; continue; }
+      const dx = (sh(x+1,y-1)+2*sh(x+1,y)+sh(x+1,y+1)-(sh(x-1,y-1)+2*sh(x-1,y)+sh(x-1,y+1)))*0.25;
+      const dy = (sh(x-1,y+1)+2*sh(x,y+1)+sh(x+1,y+1)-(sh(x-1,y-1)+2*sh(x,y-1)+sh(x+1,y-1)))*0.25;
+      let nx = -dx * 1.8, ny = dy * 1.8, nz = 1.0, ln = Math.hypot(nx, ny, nz) || 1;
+      out.data[p] = Math.round(((nx/ln)*0.5+0.5)*255); out.data[p+1] = Math.round(((ny/ln)*0.5+0.5)*255); out.data[p+2] = Math.round(((nz/ln)*0.5+0.5)*255); out.data[p+3] = a;
+    }
+    ctx.putImageData(out, 0, 0);
+    return c;
+  };
+
   for (const ent of Object.values(sceneData.entities)) {
     const group = new THREE.Group();
     group.position.set(...ent.transform.position);
@@ -421,11 +449,27 @@ function bootGame(sourceProject) {
         const h = asset?.kind === 'spritesheet' ? asset.metadata.meta.tileHeight / ppu : 1;
         const geom = new THREE.PlaneGeometry(w, h);
         if (c.pivotY === 'bottom') geom.translate(0, h / 2, 0);
-        const mat = c.lit ? new THREE.MeshStandardMaterial({ color: c.tint || '#fff', roughness: 0.9, alphaTest: 0.5, side: THREE.DoubleSide }) : new THREE.MeshBasicMaterial({ color: c.tint || '#fff', alphaTest: 0.5, side: THREE.DoubleSide });
+        const useNorm = Boolean(c.lit && c.useNormalMap !== false);
+        const ns = Math.max(0.05, c.normalScale ?? 1.2);
+        const mat = c.lit
+          ? new THREE.MeshStandardMaterial({
+              color: c.tint || '#fff',
+              roughness: useNorm ? 0.78 : 0.9,
+              normalScale: new THREE.Vector2(c.flipX ? -ns : ns, c.flipY ? -ns : ns),
+              alphaTest: 0.5,
+              side: THREE.DoubleSide,
+            })
+          : new THREE.MeshBasicMaterial({ color: c.tint || '#fff', alphaTest: 0.5, side: THREE.DoubleSide });
         const mesh = new THREE.Mesh(geom, mat);
         mesh.castShadow = c.castShadow; mesh.receiveShadow = c.receiveShadow;
         group.add(mesh);
-        const sp = { comp: c, asset, mesh, tex: null, frame: c.currentFrame || 0, elapsed: 0, lastTag: c.activeTag };
+        const sp = { comp: c, asset, mesh, mat, tex: null, normTex: null, frame: c.currentFrame || 0, elapsed: 0, lastTag: c.activeTag };
+        const attachNormal = (source) => {
+          if (!useNorm || !mat.isMeshStandardMaterial) return;
+          const nt = new THREE.Texture(source);
+          nt.magFilter = THREE.NearestFilter; nt.minFilter = THREE.NearestFilter; nt.generateMipmaps = false; nt.colorSpace = THREE.NoColorSpace; nt.needsUpdate = true;
+          sp.normTex = nt; mat.normalMap = nt; mat.needsUpdate = true;
+        };
         if (asset?.imageDataUrl) {
           const img = new Image();
           img.onload = () => {
@@ -433,8 +477,16 @@ function bootGame(sourceProject) {
             tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
             sp.tex = tex; mat.map = tex; mat.needsUpdate = true;
             mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: tex, alphaTest: 0.5 });
+            if (useNorm && !asset.normalMapDataUrl) {
+              try { attachNormal(buildAutoNormalCanvas(img)); } catch {}
+            }
           };
           img.src = asset.imageDataUrl;
+        }
+        if (useNorm && asset?.normalMapDataUrl) {
+          const nImg = new Image();
+          nImg.onload = () => attachNormal(nImg);
+          nImg.src = asset.normalMapDataUrl;
         }
         rec.sprites.push(sp);
       } else if (c.type === 'MeshRenderer') {
@@ -1124,8 +1176,17 @@ function bootGame(sourceProject) {
           const fr = sp.asset.metadata.frames[sp.frame] || sp.asset.metadata.frames[0];
           const sw = sp.asset.sheetWidth || 1, sh = sp.asset.sheetHeight || 1;
           const u0 = fr.x / sw, us = fr.w / sw, vb = 1 - (fr.y + fr.h) / sh, vs = fr.h / sh;
-          sp.tex.repeat.set(sp.comp.flipX ? -us : us, vs);
-          sp.tex.offset.set(sp.comp.flipX ? u0 + us : u0, vb);
+          const rx = sp.comp.flipX ? -us : us, ox = sp.comp.flipX ? u0 + us : u0;
+          sp.tex.repeat.set(rx, vs);
+          sp.tex.offset.set(ox, vb);
+          if (sp.normTex) {
+            sp.normTex.repeat.set(rx, vs);
+            sp.normTex.offset.set(ox, vb);
+          }
+          if (sp.mat?.isMeshStandardMaterial && sp.normTex) {
+            const ns = Math.max(0.05, sp.comp.normalScale ?? 1.2);
+            sp.mat.normalScale.set(sp.comp.flipX ? -ns : ns, sp.comp.flipY ? -ns : ns);
+          }
         }
         if (sp.comp.billboard === 'y-axis') {
           const cp = new THREE.Vector3(), wp = new THREE.Vector3();

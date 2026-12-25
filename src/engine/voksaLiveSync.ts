@@ -12,6 +12,7 @@ export interface VoksaLiveSyncPayload {
   assetId?: string;
   name: string;
   imageDataUrl: string;
+  normalMapDataUrl?: string;
   metadata: VoksaSpritesheetMetadata;
   sheetWidth?: number;
   sheetHeight?: number;
@@ -47,6 +48,7 @@ export function normalizeSyncedSpritePayload(
     name: payload.name.trim() || 'Voksa Pixel Live Sprite',
     kind: 'spritesheet',
     imageDataUrl: payload.imageDataUrl,
+    ...(payload.normalMapDataUrl ? { normalMapDataUrl: payload.normalMapDataUrl } : {}),
     sheetWidth: payload.sheetWidth || inferred.width,
     sheetHeight: payload.sheetHeight || inferred.height,
     metadata,

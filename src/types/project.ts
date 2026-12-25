@@ -63,6 +63,8 @@ interface BaseAssetRecord {
 export interface SpritesheetAsset extends BaseAssetRecord {
   kind: 'spritesheet';
   imageDataUrl: string;
+  /** Optional tangent-space 2D normal map (e.g. spritesheet_normal.png from Voksa Pixel) */
+  normalMapDataUrl?: string | null;
   sheetWidth: number;
   sheetHeight: number;
   metadata: VoksaSpritesheetMetadata;
@@ -71,6 +73,8 @@ export interface SpritesheetAsset extends BaseAssetRecord {
 export interface TextureAsset extends BaseAssetRecord {
   kind: 'texture';
   imageDataUrl: string;
+  /** Optional tangent-space 2D normal map for HD-2D dynamic lighting */
+  normalMapDataUrl?: string | null;
   width: number;
   height: number;
 }

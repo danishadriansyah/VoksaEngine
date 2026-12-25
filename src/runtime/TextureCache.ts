@@ -17,24 +17,41 @@ export class TextureCache {
     assetId: string,
     dataUrl: string
   ): Promise<THREE.Texture> {
-    const base = await this.getOrLoadBase(assetId, dataUrl);
+    const base = await this.getOrLoadBase(assetId, dataUrl, THREE.SRGBColorSpace);
     const cloned = base.clone();
     cloned.image = base.image;
-    this.applyPixelArtSampling(cloned);
+    this.applyPixelArtSampling(cloned, THREE.SRGBColorSpace);
+    cloned.needsUpdate = true;
+    return cloned;
+  }
+
+  async getNormalMapTextureInstance(
+    assetId: string,
+    dataUrl: string
+  ): Promise<THREE.Texture> {
+    const base = await this.getOrLoadBase(
+      `${assetId}::normal`,
+      dataUrl,
+      THREE.NoColorSpace
+    );
+    const cloned = base.clone();
+    cloned.image = base.image;
+    this.applyPixelArtSampling(cloned, THREE.NoColorSpace);
     cloned.needsUpdate = true;
     return cloned;
   }
 
   private async getOrLoadBase(
-    assetId: string,
-    dataUrl: string
+    cacheKey: string,
+    dataUrl: string,
+    colorSpace: THREE.ColorSpace
   ): Promise<THREE.Texture> {
-    const existing = this.baseTextures.get(assetId);
+    const existing = this.baseTextures.get(cacheKey);
     if (existing && existing.dataUrl === dataUrl) {
       return existing.texture;
     }
 
-    const pendingKey = `${assetId}:${dataUrl.length}:${dataUrl.slice(-24)}`;
+    const pendingKey = `${cacheKey}:${dataUrl.length}:${dataUrl.slice(-24)}`;
     const pending = this.loadingPromises.get(pendingKey);
     if (pending) return pending;
 
@@ -43,18 +60,18 @@ export class TextureCache {
       img.crossOrigin = 'anonymous';
       img.onload = () => {
         const tex = new THREE.Texture(img);
-        this.applyPixelArtSampling(tex);
+        this.applyPixelArtSampling(tex, colorSpace);
         tex.needsUpdate = true;
         if (existing) {
           existing.texture.dispose();
         }
-        this.baseTextures.set(assetId, { texture: tex, dataUrl });
+        this.baseTextures.set(cacheKey, { texture: tex, dataUrl });
         this.loadingPromises.delete(pendingKey);
         resolve(tex);
       };
       img.onerror = () => {
         this.loadingPromises.delete(pendingKey);
-        reject(new Error(`Failed to decode texture for asset '${assetId}'.`));
+        reject(new Error(`Failed to decode texture for asset '${cacheKey}'.`));
       };
       img.src = dataUrl;
     });
@@ -63,11 +80,14 @@ export class TextureCache {
     return promise;
   }
 
-  private applyPixelArtSampling(tex: THREE.Texture): void {
+  private applyPixelArtSampling(
+    tex: THREE.Texture,
+    colorSpace: THREE.ColorSpace = THREE.SRGBColorSpace
+  ): void {
     tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.NearestFilter;
     tex.generateMipmaps = false;
-    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.colorSpace = colorSpace;
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
   }
