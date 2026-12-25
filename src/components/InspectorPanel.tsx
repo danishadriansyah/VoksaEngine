@@ -35,6 +35,10 @@ import {
   getActiveScene,
 } from '../engine/commandDispatcher';
 import {
+  createDefaultDayNightCycle,
+  evaluateDayNightState,
+} from '../engine/dayNightCycle';
+import {
   DEFAULT_INPUT_MAP,
   formatKeyCodeLabel,
   INPUT_ACTION_LIST,
@@ -726,6 +730,98 @@ export function InspectorPanel() {
                 </label>
               </div>
             )}
+            {/* Phase 18: Day-Night Cycle & Dynamic Sky */}
+            {(() => {
+              const dn = scene.dayNightCycle ?? createDefaultDayNightCycle();
+              const dnState = evaluateDayNightState(dn.timeOfDay);
+              const patchDn = (patch: Partial<typeof dn>) =>
+                executeCommands([
+                  {
+                    type: 'UPDATE_SCENE',
+                    patch: { dayNightCycle: { ...dn, ...patch } },
+                  },
+                ]);
+              return (
+                <div className="border-t border-[#2f3035] pt-2.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="flex items-center gap-1.5 text-[11px] text-[#e3e2e8] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={dn.enabled}
+                        onChange={(e) => patchDn({ enabled: e.target.checked })}
+                        className="accent-[#e07a42]"
+                      />
+                      <span>Day-Night Cycle</span>
+                    </label>
+                    {dn.enabled && (
+                      <span className="px-1.5 py-0.5 rounded font-mono text-[9px] uppercase bg-[#292a2f] border border-[#2f3035] text-[#ffb692]">
+                        {dnState.phase} · {dn.timeOfDay.toFixed(1)}h
+                      </span>
+                    )}
+                  </div>
+                  {dn.enabled && (
+                    <div className="space-y-2 bg-[#121318] border border-[#2f3035] rounded p-2">
+                      <label className="block space-y-1">
+                        <div className="flex justify-between text-[10px] text-[#b4b3bc]">
+                          <span>Time of Day (0–24h)</span>
+                          <span className="font-mono text-[#e3e2e8]">
+                            {Math.floor(dn.timeOfDay)
+                              .toString()
+                              .padStart(2, '0')}
+                            :
+                            {Math.floor((dn.timeOfDay % 1) * 60)
+                              .toString()
+                              .padStart(2, '0')}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={24}
+                          step={0.25}
+                          value={dn.timeOfDay}
+                          onChange={(e) =>
+                            patchDn({ timeOfDay: parseFloat(e.target.value) || 0 })
+                          }
+                          className="w-full vk-slider"
+                        />
+                      </label>
+                      <div className="grid grid-cols-2 gap-2 items-center text-[10px]">
+                        <label className="space-y-0.5">
+                          <span className="text-[#76767d]">Day Length (s)</span>
+                          <input
+                            type="number"
+                            min={10}
+                            step={10}
+                            value={dn.cycleDurationSec}
+                            onChange={(e) =>
+                              patchDn({
+                                cycleDurationSec: Math.max(
+                                  10,
+                                  parseFloat(e.target.value) || 120
+                                ),
+                              })
+                            }
+                            className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono"
+                          />
+                        </label>
+                        <label className="flex items-center gap-1.5 text-[#b4b3bc] pt-3 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={dn.autoAdvance}
+                            onChange={(e) =>
+                              patchDn({ autoAdvance: e.target.checked })
+                            }
+                            className="accent-[#5cd6ed]"
+                          />
+                          <span>Auto Advance</span>
+                        </label>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           {/* HD-2D Post-Processing Pipeline (Phase 7) */}
@@ -1799,6 +1895,72 @@ export function InspectorPanel() {
                   </label>
                 </div>
               </>
+            )}
+
+            {comp.source === 'asset' && (
+              <div className="border-t border-[#2f3035] pt-2 space-y-2">
+                <div className="font-headline text-[10px] font-semibold uppercase tracking-wider text-[#5cd6ed]">
+                  3D Skeletal Animation (.glb Mixer)
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-0.5">
+                    <span className="text-[10px] text-[#76767d]">Clip Name (blank = 1st)</span>
+                    <input
+                      value={comp.animationClip ?? ''}
+                      placeholder="Idle / Walk / Run"
+                      onChange={(e) =>
+                        patchComponent(comp.id, { animationClip: e.target.value })
+                      }
+                      className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px] text-[#5cd6ed]"
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <span className="text-[10px] text-[#76767d]">Playback Speed</span>
+                    <input
+                      type="number"
+                      min={0.05}
+                      max={5}
+                      step={0.1}
+                      value={comp.animationSpeed ?? 1}
+                      onChange={(e) =>
+                        patchComponent(comp.id, {
+                          animationSpeed: Math.max(
+                            0.05,
+                            parseFloat(e.target.value) || 1
+                          ),
+                        })
+                      }
+                      className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                    />
+                  </label>
+                </div>
+                <div className="flex items-center gap-3 text-[11px] text-[#b4b3bc]">
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={comp.animationPlaying !== false}
+                      onChange={(e) =>
+                        patchComponent(comp.id, {
+                          animationPlaying: e.target.checked,
+                        })
+                      }
+                      className="accent-[#e07a42]"
+                    />
+                    <span>Play Clip</span>
+                  </label>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={comp.animationLoop !== false}
+                      onChange={(e) =>
+                        patchComponent(comp.id, { animationLoop: e.target.checked })
+                      }
+                      className="accent-[#e07a42]"
+                    />
+                    <span>Loop</span>
+                  </label>
+                </div>
+              </div>
             )}
 
             <div className="flex items-center gap-3 text-[11px] text-[#b4b3bc]">

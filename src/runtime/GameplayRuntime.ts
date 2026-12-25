@@ -67,6 +67,7 @@ interface EntitySimState {
   knockbackVel: Vec3;
   grounded: boolean;
   groundEntityId: string | null;
+  onIce: boolean;
   coyoteTimerMs: number;
   jumpBufferMs: number;
   wasJumpHeld: boolean;
@@ -791,6 +792,7 @@ export class GameplayRuntime {
         knockbackVel: [0, 0, 0],
         grounded: false,
         groundEntityId: null,
+        onIce: false,
         coyoteTimerMs: 0,
         jumpBufferMs: 0,
         wasJumpHeld: false,
@@ -2112,11 +2114,32 @@ export class GameplayRuntime {
       sim.knockbackVel[0] = 0;
     }
 
-    const { solids: rawSolids } = collectSceneColliders(scene, entity.id);
+    const { solids: rawSolids, triggers: rawTriggers } = collectSceneColliders(
+      scene,
+      entity.id
+    );
     // Do not treat EnemyAI hurtboxes as solid platforms so contact damage + knockback fires cleanly
     const solids = rawSolids.filter(
       (s) => !scene.entities[s.entityId]?.components.some((c) => c.type === 'EnemyAI' && c.enabled)
     );
+
+    // Phase 18: Check interactive tile zones (Ladder / Water / Lava Hazard)
+    const charBoxNow = getCharacterAabb(scene, entity);
+    let inWater = false;
+    let onLadder = false;
+    let hazardTileDamage = 0;
+    for (const tr of rawTriggers) {
+      if (tr.source !== 'tilemap' || !aabbIntersects(charBoxNow, tr)) continue;
+      if (tr.tileBehavior === 'water') inWater = true;
+      else if (tr.tileBehavior === 'ladder') onLadder = true;
+      else if (tr.tileBehavior === 'hazard') {
+        hazardTileDamage = Math.max(hazardTileDamage, tr.tileDamage ?? 15);
+      }
+    }
+    if (hazardTileDamage > 0) {
+      this.applyDamage(project, entity, hazardTileDamage, 0, 3.2);
+    }
+
     let moving = false;
     const coyoteMax = Math.max(0, ctrl.coyoteTimeMs ?? 120);
     const bufferMax = Math.max(0, ctrl.jumpBufferMs ?? 120);
@@ -2124,20 +2147,45 @@ export class GameplayRuntime {
     const isDashing = sim.dashTimerMs > 0;
 
     if (ctrl.mode === 'platformer') {
-      sim.velocity[0] = isDashing
-        ? sim.dashDir[0] * dashSpeed
-        : moveX * ctrl.moveSpeed + sim.knockbackVel[0];
+      const targetSpeedX = moveX * ctrl.moveSpeed * (inWater ? 0.72 : 1);
+      if (isDashing) {
+        sim.velocity[0] = sim.dashDir[0] * dashSpeed;
+      } else if (sim.onIce && sim.grounded) {
+        // Glacier Ice: low-friction momentum slide!
+        const slipLerp = 1 - Math.exp(-2.8 * dt);
+        sim.velocity[0] =
+          sim.velocity[0] + (targetSpeedX - sim.velocity[0]) * slipLerp + sim.knockbackVel[0] * dt * 4;
+      } else {
+        sim.velocity[0] = targetSpeedX + sim.knockbackVel[0];
+      }
       sim.velocity[2] = 0;
-      moving = moveX !== 0 || isDashing;
+      moving = moveX !== 0 || isDashing || (onLadder && moveYOrZ !== 0);
 
       const dropThrough =
         !isDashing &&
+        !onLadder &&
         down &&
         input.keysPressedThisFrame.has('Space') &&
         sim.grounded;
 
       if (isDashing) {
         sim.velocity[1] = 0;
+      } else if (onLadder) {
+        // Iron Ladder: zero gravity, W/S climb up/down, Space jumps off
+        const climbInput = (up ? 1 : 0) - (down ? 1 : 0);
+        sim.velocity[1] = climbInput * ctrl.moveSpeed * 0.75;
+        if (wasActionPressed(input.keysPressedThisFrame, inputMap, 'jump')) {
+          sim.velocity[1] = ctrl.jumpForce * 0.9;
+          this.hooks.onPlayRetroSfx?.('jump');
+        }
+      } else if (inWater) {
+        // Crystal Water: low gravity & repeatable swim kicks
+        if (jumpPressed) {
+          sim.velocity[1] = Math.max(sim.velocity[1], ctrl.jumpForce * 0.62);
+          this.hooks.onPlayRetroSfx?.('jump');
+          this.hooks.onSpawnParticleBurst?.(entity.id, 6, 'arcane');
+        }
+        sim.velocity[1] = Math.max(-3.6, sim.velocity[1] + ctrl.gravity * 0.35 * dt);
       } else if (dropThrough) {
         sim.velocity[1] = -2.2;
         sim.grounded = false;
@@ -2166,7 +2214,7 @@ export class GameplayRuntime {
         }
       }
 
-      if (!isDashing) {
+      if (!isDashing && !onLadder && !inWater) {
         sim.velocity[1] += ctrl.gravity * dt;
       }
 
@@ -2180,7 +2228,18 @@ export class GameplayRuntime {
       entity.transform.position = result.position;
       sim.grounded = result.grounded;
       sim.groundEntityId = result.groundEntityId;
-      if (result.grounded && sim.velocity[1] < 0) sim.velocity[1] = 0;
+      sim.onIce = result.grounded && result.groundTileBehavior === 'ice';
+      if (result.grounded && result.groundTileBehavior === 'bounce') {
+        sim.velocity[1] = result.groundTileBounce ?? 13.5;
+        sim.grounded = false;
+        this.hooks.onPlayRetroSfx?.('jump');
+        this.hooks.onSpawnParticleBurst?.(entity.id, 14, 'arcane');
+      } else if (result.grounded && sim.velocity[1] < 0) {
+        sim.velocity[1] = 0;
+      }
+      if (result.grounded && result.groundTileBehavior === 'hazard') {
+        this.applyDamage(project, entity, result.groundTileDamage ?? 15, 0, 3.2);
+      }
       if (result.hitCeiling && sim.velocity[1] > 0) sim.velocity[1] = 0;
     } else if (ctrl.mode === 'topdown') {
       let ix = moveX;

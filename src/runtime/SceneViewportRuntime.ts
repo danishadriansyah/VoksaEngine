@@ -32,9 +32,16 @@ import { ParallaxLayerInstance } from './ParallaxBackgroundHelper';
 import { ParticleEmitterInstance } from './ParticleSystem';
 import { PostProcessingPipeline } from './PostProcessingPipeline';
 import type { RuntimeInputState } from './ScriptRunner';
+import {
+  advanceTimeOfDay,
+  evaluateDayNightState,
+} from '../engine/dayNightCycle';
 import { Sprite25DInstance } from './Sprite25DHelper';
 import { TextureCache } from './TextureCache';
-import { TilemapInstance } from './TilemapRenderer';
+import {
+  tickAnimatedTileTextures,
+  TilemapInstance,
+} from './TilemapRenderer';
 
 export type PlayState = 'stopped' | 'playing' | 'paused';
 
@@ -55,10 +62,22 @@ export interface ViewportCallbacks {
   onLog?: (level: 'info' | 'warn' | 'error', message: string) => void;
 }
 
+interface MeshRuntimeEntry {
+  object: THREE.Object3D;
+  signature: string;
+  mixer?: THREE.AnimationMixer;
+  clips?: THREE.AnimationClip[];
+  activeAction?: THREE.AnimationAction;
+  activeClipName?: string;
+  playing?: boolean;
+  loop?: boolean;
+  speed?: number;
+}
+
 interface EntityRuntimeRecord {
   group: THREE.Group;
   sprites: Map<string, Sprite25DInstance>;
-  meshes: Map<string, { object: THREE.Object3D; signature: string }>;
+  meshes: Map<string, MeshRuntimeEntry>;
   tilemaps: Map<string, TilemapInstance>;
   parallaxes: Map<string, ParallaxLayerInstance>;
   particles: Map<string, ParticleEmitterInstance>;
@@ -847,18 +866,7 @@ export class SceneViewportRuntime {
     this.currentProject = project;
     const scene = getActiveScene(project);
 
-    this.threeScene.background = new THREE.Color(scene.backgroundColor || '#0f1118');
-    if (scene.fogEnabled) {
-      this.threeScene.fog = new THREE.Fog(
-        scene.fogColor || scene.backgroundColor || '#0f1118',
-        scene.fogNear ?? 8,
-        scene.fogFar ?? 28
-      );
-    } else {
-      this.threeScene.fog = null;
-    }
-    this.ambientLight.color.set(scene.ambientLightColor || '#8d9ec4');
-    this.ambientLight.intensity = scene.ambientLightIntensity;
+    this.applySceneEnvironment(scene);
     this.postProcessing.updateConfig(scene.postProcessing);
     this.audioMixer.updateSettings(project.settings.audioMixer);
 
@@ -1097,6 +1105,94 @@ export class SceneViewportRuntime {
     instance.updateConfig(comp, asset, this.textureCache, shaderFx);
   }
 
+  private applySceneEnvironment(scene: ReturnType<typeof getActiveScene>): void {
+    const dn = scene.dayNightCycle;
+    if (dn && dn.enabled) {
+      const state = evaluateDayNightState(dn.timeOfDay);
+      this.threeScene.background = new THREE.Color(state.skyColor);
+      this.ambientLight.color.set(state.ambientColor);
+      this.ambientLight.intensity = state.ambientIntensity;
+      if (scene.fogEnabled) {
+        this.threeScene.fog = new THREE.Fog(
+          state.fogColor,
+          scene.fogNear ?? 8,
+          scene.fogFar ?? 28
+        );
+      } else {
+        this.threeScene.fog = null;
+      }
+      // Tint & arc directional sun lights cleanly
+      for (const rec of this.entityRecords.values()) {
+        for (const l of rec.lights.values()) {
+          if (l.light instanceof THREE.DirectionalLight) {
+            l.light.color.set(state.sunColor);
+            l.light.intensity = state.sunIntensity;
+            const r = 14;
+            l.light.position.set(
+              Math.cos(state.sunElevationRad) * r,
+              Math.max(1.8, Math.sin(state.sunElevationRad) * r),
+              6
+            );
+          }
+        }
+      }
+      return;
+    }
+
+    this.threeScene.background = new THREE.Color(scene.backgroundColor || '#0f1118');
+    if (scene.fogEnabled) {
+      this.threeScene.fog = new THREE.Fog(
+        scene.fogColor || scene.backgroundColor || '#0f1118',
+        scene.fogNear ?? 8,
+        scene.fogFar ?? 28
+      );
+    } else {
+      this.threeScene.fog = null;
+    }
+    this.ambientLight.color.set(scene.ambientLightColor || '#8d9ec4');
+    this.ambientLight.intensity = scene.ambientLightIntensity;
+  }
+
+  private applyMeshAnimationConfig(
+    entry: MeshRuntimeEntry,
+    comp: MeshRendererComponent
+  ): void {
+    entry.playing = comp.animationPlaying !== false;
+    entry.loop = comp.animationLoop !== false;
+    entry.speed = Math.max(0.05, comp.animationSpeed ?? 1);
+    if (!entry.mixer || !entry.clips || entry.clips.length === 0) return;
+
+    const query = (comp.animationClip ?? '').trim().toLowerCase();
+    const clip =
+      (query
+        ? entry.clips.find((c) => c.name.toLowerCase() === query) ??
+          entry.clips.find((c) => c.name.toLowerCase().includes(query))
+        : null) ?? entry.clips[0];
+    if (!clip) return;
+
+    if (entry.activeClipName !== clip.name || !entry.activeAction) {
+      const nextAction = entry.mixer.clipAction(clip);
+      nextAction.setLoop(
+        entry.loop ? THREE.LoopRepeat : THREE.LoopOnce,
+        entry.loop ? Infinity : 1
+      );
+      nextAction.clampWhenFinished = !entry.loop;
+      nextAction.reset();
+      if (entry.activeAction && entry.activeAction !== nextAction) {
+        entry.activeAction.crossFadeTo(nextAction, 0.18, false);
+      }
+      nextAction.play();
+      entry.activeAction = nextAction;
+      entry.activeClipName = clip.name;
+    } else if (entry.activeAction) {
+      entry.activeAction.setLoop(
+        entry.loop ? THREE.LoopRepeat : THREE.LoopOnce,
+        entry.loop ? Infinity : 1
+      );
+      entry.activeAction.clampWhenFinished = !entry.loop;
+    }
+  }
+
   private syncMeshComponent(
     entityId: string,
     comp: MeshRendererComponent,
@@ -1109,10 +1205,12 @@ export class SceneViewportRuntime {
 
     if (existing && existing.signature === sig) {
       existing.object.visible = comp.enabled;
+      this.applyMeshAnimationConfig(existing, comp);
       return;
     }
 
     if (existing) {
+      existing.mixer?.stopAllAction();
       rec.group.remove(existing.object);
       this.disposeObject3D(existing.object);
       rec.meshes.delete(comp.id);
@@ -1123,20 +1221,32 @@ export class SceneViewportRuntime {
       placeholder.userData.entityId = entityId;
       placeholder.visible = comp.enabled;
       rec.group.add(placeholder);
-      rec.meshes.set(comp.id, { object: placeholder, signature: sig });
+      const entry: MeshRuntimeEntry = {
+        object: placeholder,
+        signature: sig,
+        playing: comp.animationPlaying !== false,
+        loop: comp.animationLoop !== false,
+        speed: comp.animationSpeed ?? 1,
+      };
+      rec.meshes.set(comp.id, entry);
 
       this.gltfLoader
-        .loadClone(
+        .loadCloneWithAnimations(
           asset.id,
           asset.dataUrl,
           comp.castShadow,
           comp.receiveShadow,
           entityId
         )
-        .then((modelGroup) => {
+        .then(({ group: modelGroup, animations }) => {
           const current = rec.meshes.get(comp.id);
           if (!current || current.signature !== sig) return;
           placeholder.add(modelGroup);
+          if (animations.length > 0) {
+            current.mixer = new THREE.AnimationMixer(modelGroup);
+            current.clips = animations;
+            this.applyMeshAnimationConfig(current, comp);
+          }
         })
         .catch((err) => {
           this.callbacks.onLog?.(
@@ -1541,7 +1651,28 @@ export class SceneViewportRuntime {
 
     const allowPlayback = simDt > 0;
     this.elapsedClock += simDt;
+    if (allowPlayback) {
+      tickAnimatedTileTextures(simDt);
+      if (runGameplay && this.currentProject) {
+        const activeScene = getActiveScene(this.currentProject);
+        if (activeScene.dayNightCycle?.enabled && activeScene.dayNightCycle.autoAdvance) {
+          activeScene.dayNightCycle.timeOfDay = advanceTimeOfDay(
+            activeScene.dayNightCycle.timeOfDay,
+            simDt,
+            activeScene.dayNightCycle.cycleDurationSec
+          );
+          this.applySceneEnvironment(activeScene);
+        }
+      }
+    }
     for (const [entityId, rec] of this.entityRecords.entries()) {
+      if (allowPlayback) {
+        for (const mEntry of rec.meshes.values()) {
+          if (mEntry.mixer && mEntry.playing !== false) {
+            mEntry.mixer.update(simDt * (mEntry.speed ?? 1));
+          }
+        }
+      }
       for (const parallax of rec.parallaxes.values()) {
         parallax.syncCamera(renderCamera, rawDt);
       }

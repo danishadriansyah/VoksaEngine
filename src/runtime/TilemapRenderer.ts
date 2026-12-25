@@ -11,6 +11,17 @@ import type { AssetRecord } from '../types/project';
 import type { TextureCache } from './TextureCache';
 
 const proceduralMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
+const animatedTileTextures: Array<{ tex: THREE.Texture; speedX: number; speedY: number }> = [];
+
+/**
+ * Smoothly scrolls animated procedural tiles (Molten Lava, Crystal Water) at 60 FPS.
+ */
+export function tickAnimatedTileTextures(dt: number): void {
+  for (const item of animatedTileTextures) {
+    item.tex.offset.x = (item.tex.offset.x + item.speedX * dt) % 1;
+    item.tex.offset.y = (item.tex.offset.y + item.speedY * dt) % 1;
+  }
+}
 
 /**
  * Generates a crisp 16x16 pixel-art tile texture with optional 4-bit cardinal autotiling.
@@ -111,24 +122,63 @@ function createProceduralTileTexture(
     }
     ctx.fillStyle = '#14151d';
     ctx.fillRect(0, 12, 16, 4);
+  } else if (def.pattern === 'lava') {
+    ctx.fillStyle = def.accentColor;
+    ctx.fillRect(0, 2, 16, 4);
+    ctx.fillRect(2, 9, 12, 4);
+    ctx.fillStyle = def.trimColor;
+    ctx.fillRect(3, 3, 5, 2);
+    ctx.fillRect(9, 10, 4, 2);
+  } else if (def.pattern === 'water') {
+    ctx.fillStyle = def.accentColor;
+    ctx.fillRect(0, 2, 16, 3);
+    ctx.fillRect(0, 9, 16, 3);
+    ctx.fillStyle = def.trimColor;
+    ctx.fillRect(2, 2, 5, 1);
+    ctx.fillRect(10, 6, 4, 1);
+    ctx.fillRect(4, 10, 6, 1);
+  } else if (def.pattern === 'ladder') {
+    ctx.clearRect(0, 0, 16, 16);
+    ctx.fillStyle = def.accentColor;
+    ctx.fillRect(2, 0, 2, 16);
+    ctx.fillRect(12, 0, 2, 16);
+    ctx.fillStyle = def.trimColor;
+    for (let y = 2; y < 16; y += 4) {
+      ctx.fillRect(3, y, 10, 2);
+    }
+  } else if (def.pattern === 'bounce') {
+    ctx.fillStyle = def.accentColor;
+    ctx.fillRect(1, 1, 14, 5);
+    ctx.fillStyle = def.trimColor;
+    ctx.fillRect(3, 2, 10, 2);
+    ctx.fillRect(6, 7, 4, 7);
+  } else if (def.pattern === 'ice') {
+    ctx.fillStyle = def.accentColor;
+    ctx.fillRect(1, 1, 14, 14);
+    ctx.fillStyle = def.trimColor;
+    for (let i = 2; i < 12; i += 3) {
+      ctx.fillRect(i, 12 - i, 3, 1);
+    }
   }
 
-  // Autotile exposed-edge highlights & shadows (seamless connected blocks!)
-  if (!hasN) {
-    ctx.fillStyle = def.pattern === 'moss' ? def.trimColor : def.accentColor;
-    ctx.fillRect(0, 0, 16, 2);
-  }
-  if (!hasW) {
-    ctx.fillStyle = def.accentColor;
-    ctx.fillRect(0, 0, 1, 16);
-  }
-  if (!hasS) {
-    ctx.fillStyle = def.trimColor;
-    ctx.fillRect(0, 14, 16, 2);
-  }
-  if (!hasE) {
-    ctx.fillStyle = def.trimColor;
-    ctx.fillRect(15, 0, 1, 16);
+  // Autotile exposed-edge highlights & shadows (skip for transparent ladder/fluid patterns)
+  if (def.pattern !== 'ladder' && def.pattern !== 'water' && def.pattern !== 'lava') {
+    if (!hasN) {
+      ctx.fillStyle = def.pattern === 'moss' ? def.trimColor : def.accentColor;
+      ctx.fillRect(0, 0, 16, 2);
+    }
+    if (!hasW) {
+      ctx.fillStyle = def.accentColor;
+      ctx.fillRect(0, 0, 1, 16);
+    }
+    if (!hasS) {
+      ctx.fillStyle = def.trimColor;
+      ctx.fillRect(0, 14, 16, 2);
+    }
+    if (!hasE) {
+      ctx.fillStyle = def.trimColor;
+      ctx.fillRect(15, 0, 1, 16);
+    }
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -136,6 +186,15 @@ function createProceduralTileTexture(
   tex.minFilter = THREE.NearestFilter;
   tex.generateMipmaps = false;
   tex.colorSpace = THREE.SRGBColorSpace;
+  if (def.animated) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    animatedTileTextures.push({
+      tex,
+      speedX: def.pattern === 'water' ? 0.35 : 0.22,
+      speedY: def.pattern === 'lava' ? 0.08 : 0,
+    });
+  }
   tex.needsUpdate = true;
   return tex;
 }
@@ -151,18 +210,32 @@ function getBuiltinTileMaterial(
   if (!mat) {
     const def = getBuiltinTileDef(tileId);
     const map = createProceduralTileTexture(tileId, autoMask);
-    const transparent = opKey < 20;
+    const isFluid = def.pattern === 'water' || def.pattern === 'lava';
+    const isCutout = def.pattern === 'ladder';
+    const transparent = opKey < 20 || def.pattern === 'water' || isCutout;
+    const baseOp = def.pattern === 'water' ? 0.72 : 1;
     mat = new THREE.MeshStandardMaterial({
       map: map ?? undefined,
       color: map ? '#ffffff' : def.baseColor,
-      roughness: def.pattern === 'copper' ? 0.55 : 0.86,
-      metalness: def.pattern === 'copper' ? 0.35 : 0.08,
+      roughness:
+        def.pattern === 'ice'
+          ? 0.18
+          : def.pattern === 'copper' || isFluid
+            ? 0.42
+            : 0.86,
+      metalness: def.pattern === 'copper' ? 0.35 : def.pattern === 'ice' ? 0.15 : 0.08,
       emissive:
-        def.pattern === 'crystal'
-          ? new THREE.Color('#134654')
-          : new THREE.Color('#000000'),
+        def.pattern === 'lava'
+          ? new THREE.Color('#c2410c')
+          : def.pattern === 'crystal'
+            ? new THREE.Color('#134654')
+            : def.pattern === 'bounce'
+              ? new THREE.Color('#14532d')
+              : new THREE.Color('#000000'),
+      emissiveIntensity: def.pattern === 'lava' ? 0.85 : 1,
+      alphaTest: isCutout ? 0.4 : 0,
       transparent,
-      opacity: opKey / 20,
+      opacity: (opKey / 20) * baseOp,
     });
     proceduralMaterialCache.set(key, mat);
   }

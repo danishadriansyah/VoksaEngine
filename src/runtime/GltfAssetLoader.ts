@@ -1,37 +1,56 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 interface CachedModel {
   signature: string;
   template: THREE.Group;
+  animations: THREE.AnimationClip[];
+}
+
+export interface LoadedGltfClone {
+  group: THREE.Group;
+  animations: THREE.AnimationClip[];
+  clipNames: string[];
 }
 
 export class GltfAssetLoader {
   private loader = new GLTFLoader();
   private cache = new Map<string, CachedModel>();
-  private inFlight = new Map<string, Promise<THREE.Group>>();
+  private inFlight = new Map<string, Promise<CachedModel>>();
 
-  async loadClone(
+  getCachedClipNames(assetId: string): string[] {
+    const cached = this.cache.get(assetId);
+    if (!cached) return [];
+    return cached.animations.map((a) => a.name).filter(Boolean);
+  }
+
+  async loadCloneWithAnimations(
     assetId: string,
     dataUrl: string,
     castShadow: boolean,
     receiveShadow: boolean,
     entityId: string
-  ): Promise<THREE.Group> {
+  ): Promise<LoadedGltfClone> {
     const signature = `${assetId}:${dataUrl.length}`;
-    let template = this.cache.get(assetId);
+    let cached = this.cache.get(assetId);
 
-    if (!template || template.signature !== signature) {
+    if (!cached || cached.signature !== signature) {
       let pending = this.inFlight.get(signature);
       if (!pending) {
-        pending = new Promise<THREE.Group>((resolve, reject) => {
+        pending = new Promise<CachedModel>((resolve, reject) => {
           this.loader.load(
             dataUrl,
             (gltf) => {
               const root = gltf.scene || new THREE.Group();
-              this.cache.set(assetId, { signature, template: root });
+              const entry: CachedModel = {
+                signature,
+                template: root,
+                animations: gltf.animations ?? [],
+              };
+              this.cache.set(assetId, entry);
               this.inFlight.delete(signature);
-              resolve(root);
+              resolve(entry);
             },
             undefined,
             (err) => {
@@ -42,11 +61,11 @@ export class GltfAssetLoader {
         });
         this.inFlight.set(signature, pending);
       }
-      const loaded = await pending;
-      template = { signature, template: loaded };
+      cached = await pending;
     }
 
-    const clone = template.template.clone(true);
+    // Use SkeletonUtils.clone so SkinnedMesh skeletons get independent bone hierarchies!
+    const clone = cloneSkinned(cached.template) as THREE.Group;
     clone.traverse((child) => {
       child.userData.entityId = entityId;
       if (child instanceof THREE.Mesh) {
@@ -54,7 +73,28 @@ export class GltfAssetLoader {
         child.receiveShadow = receiveShadow;
       }
     });
-    return clone;
+    return {
+      group: clone,
+      animations: cached.animations,
+      clipNames: cached.animations.map((a) => a.name).filter(Boolean),
+    };
+  }
+
+  async loadClone(
+    assetId: string,
+    dataUrl: string,
+    castShadow: boolean,
+    receiveShadow: boolean,
+    entityId: string
+  ): Promise<THREE.Group> {
+    const res = await this.loadCloneWithAnimations(
+      assetId,
+      dataUrl,
+      castShadow,
+      receiveShadow,
+      entityId
+    );
+    return res.group;
   }
 
   dispose(): void {

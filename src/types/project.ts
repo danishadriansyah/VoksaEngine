@@ -183,6 +183,16 @@ export interface PostProcessingConfig {
   contrast: number;
 }
 
+export interface DayNightCycleConfig {
+  enabled: boolean;
+  /** Time of day in hours (0..24: 6=dawn, 12=noon, 18=dusk, 0=midnight) */
+  timeOfDay: number;
+  /** Full 24h cycle duration in real seconds */
+  cycleDurationSec: number;
+  /** Advance automatically during Play Mode */
+  autoAdvance: boolean;
+}
+
 export interface Scene {
   id: string;
   name: string;
@@ -194,6 +204,7 @@ export interface Scene {
   fogColor?: string;
   fogNear?: number;
   fogFar?: number;
+  dayNightCycle?: DayNightCycleConfig;
   postProcessing?: PostProcessingConfig;
   rootIds: string[];
   entities: Record<string, EntityNode>;

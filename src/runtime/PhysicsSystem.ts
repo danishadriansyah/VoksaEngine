@@ -1,4 +1,9 @@
-import { getEffectiveTilemapLayers, parseTileKey } from '../engine/tilePalette';
+import {
+  getBuiltinTileDef,
+  getEffectiveTilemapLayers,
+  parseTileKey,
+  type TileBehavior,
+} from '../engine/tilePalette';
 import type {
   ColliderComponent,
   ColliderSlope,
@@ -18,6 +23,10 @@ export interface WorldAabb {
   oneWay?: boolean;
   slope?: ColliderSlope;
   source: 'collider' | 'tilemap';
+  /** Phase 18: Interactive tile behavior metadata */
+  tileBehavior?: TileBehavior;
+  tileDamage?: number;
+  tileBounceVelocity?: number;
 }
 
 export interface MoveAndSlideOptions {
@@ -28,6 +37,9 @@ export interface MoveAndSlideResult {
   position: Vec3;
   grounded: boolean;
   groundEntityId: string | null;
+  groundTileBehavior?: TileBehavior;
+  groundTileBounce?: number;
+  groundTileDamage?: number;
   hitCeiling: boolean;
   hitWallX: boolean;
   hitWallZ: boolean;
@@ -199,8 +211,8 @@ export function collectSceneColliders(
           const cx = origin[0] + gx * cell;
           const cy = origin[1] + gy * cell;
           const cz = origin[2] + gz * cell + (layer.zOffset || 0);
-
-          solids.push({
+          const def = getBuiltinTileDef(tileId);
+          const tileBox: WorldAabb = {
             entityId: entity.id,
             minX: cx - half,
             maxX: cx + half,
@@ -208,11 +220,20 @@ export function collectSceneColliders(
             maxY: cy + half,
             minZ: cz - halfZ,
             maxZ: cz + halfZ,
-            isTrigger: false,
+            isTrigger: !def.solid,
             oneWay: false,
             slope: 'none',
             source: 'tilemap',
-          });
+            tileBehavior: def.behavior ?? 'solid',
+            tileDamage: def.damagePerTouch,
+            tileBounceVelocity: def.bounceVelocity,
+          };
+
+          if (def.solid) {
+            solids.push(tileBox);
+          } else {
+            triggers.push(tileBox);
+          }
         }
       }
     }
@@ -258,6 +279,9 @@ export function moveAndSlide(
 
   let grounded = false;
   let groundEntityId: string | null = null;
+  let groundTileBehavior: TileBehavior | undefined;
+  let groundTileBounce: number | undefined;
+  let groundTileDamage: number | undefined;
   let hitCeiling = false;
   let hitWallX = false;
   let hitWallZ = false;
@@ -317,6 +341,9 @@ export function moveAndSlide(
           pos[1] = solid.maxY - offMinY;
           grounded = true;
           groundEntityId = solid.entityId;
+          if (solid.tileBehavior) groundTileBehavior = solid.tileBehavior;
+          if (solid.tileBounceVelocity) groundTileBounce = solid.tileBounceVelocity;
+          if (solid.tileDamage) groundTileDamage = solid.tileDamage;
         } else {
           pos[1] = solid.minY - offMaxY;
           hitCeiling = true;
@@ -336,6 +363,9 @@ export function moveAndSlide(
       if (aabbIntersects(probe, solid)) {
         grounded = true;
         groundEntityId = solid.entityId;
+        if (solid.tileBehavior) groundTileBehavior = solid.tileBehavior;
+        if (solid.tileBounceVelocity) groundTileBounce = solid.tileBounceVelocity;
+        if (solid.tileDamage) groundTileDamage = solid.tileDamage;
         break;
       }
     }
@@ -377,6 +407,9 @@ export function moveAndSlide(
     ],
     grounded,
     groundEntityId,
+    groundTileBehavior,
+    groundTileBounce,
+    groundTileDamage,
     hitCeiling,
     hitWallX,
     hitWallZ,

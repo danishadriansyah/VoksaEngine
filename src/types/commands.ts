@@ -2,6 +2,7 @@ import type { ComponentType, EntityComponent } from './components';
 import type {
   AssetRecord,
   CameraMode,
+  DayNightCycleConfig,
   EntityPreset,
   HudConfig,
   PostProcessingConfig,
@@ -113,6 +114,7 @@ export type SceneCommand =
         fogColor?: string;
         fogNear?: number;
         fogFar?: number;
+        dayNightCycle?: Partial<DayNightCycleConfig>;
         postProcessing?: Partial<PostProcessingConfig>;
       };
     }

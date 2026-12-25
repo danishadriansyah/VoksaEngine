@@ -1,13 +1,38 @@
 import type { TilemapComponent, TilemapLayer } from '../types/components';
 
+export type TileBehavior =
+  | 'solid'
+  | 'hazard'
+  | 'water'
+  | 'ladder'
+  | 'bounce'
+  | 'ice';
+
 export interface BuiltinTileDef {
   id: number;
   name: string;
   baseColor: string;
   accentColor: string;
   trimColor: string;
-  pattern: 'stone' | 'brick' | 'copper' | 'moss' | 'crate' | 'crystal' | 'pillar' | 'hazard';
+  pattern:
+    | 'stone'
+    | 'brick'
+    | 'copper'
+    | 'moss'
+    | 'crate'
+    | 'crystal'
+    | 'pillar'
+    | 'hazard'
+    | 'lava'
+    | 'water'
+    | 'ladder'
+    | 'bounce'
+    | 'ice';
   solid: boolean;
+  behavior?: TileBehavior;
+  animated?: boolean;
+  damagePerTouch?: number;
+  bounceVelocity?: number;
 }
 
 export const BUILTIN_TILE_PALETTE: BuiltinTileDef[] = [
@@ -82,6 +107,62 @@ export const BUILTIN_TILE_PALETTE: BuiltinTileDef[] = [
     trimColor: '#f87171',
     pattern: 'hazard',
     solid: true,
+    behavior: 'hazard',
+    damagePerTouch: 15,
+  },
+  {
+    id: 9,
+    name: 'Molten Lava',
+    baseColor: '#b91c1c',
+    accentColor: '#f97316',
+    trimColor: '#fde047',
+    pattern: 'lava',
+    solid: false,
+    behavior: 'hazard',
+    animated: true,
+    damagePerTouch: 18,
+  },
+  {
+    id: 10,
+    name: 'Crystal Water',
+    baseColor: '#0e4c6b',
+    accentColor: '#0284c7',
+    trimColor: '#7dd3fc',
+    pattern: 'water',
+    solid: false,
+    behavior: 'water',
+    animated: true,
+  },
+  {
+    id: 11,
+    name: 'Iron Ladder',
+    baseColor: '#3f2e21',
+    accentColor: '#8c6239',
+    trimColor: '#d4a373',
+    pattern: 'ladder',
+    solid: false,
+    behavior: 'ladder',
+  },
+  {
+    id: 12,
+    name: 'Bounce Pad',
+    baseColor: '#14532d',
+    accentColor: '#22c55e',
+    trimColor: '#86efac',
+    pattern: 'bounce',
+    solid: true,
+    behavior: 'bounce',
+    bounceVelocity: 13.5,
+  },
+  {
+    id: 13,
+    name: 'Glacier Ice',
+    baseColor: '#1e3a5f',
+    accentColor: '#38bdf8',
+    trimColor: '#e0f2fe',
+    pattern: 'ice',
+    solid: true,
+    behavior: 'ice',
   },
 ];
 

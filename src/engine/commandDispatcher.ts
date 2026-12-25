@@ -1,3 +1,4 @@
+import { createDefaultDayNightCycle } from './dayNightCycle';
 import type {
   ComponentType,
   EntityComponent,
@@ -155,6 +156,10 @@ export function createDefaultComponent(
         castShadow: true,
         receiveShadow: true,
         wireframe: false,
+        animationClip: '',
+        animationPlaying: true,
+        animationLoop: true,
+        animationSpeed: 1,
         ...overrides,
       } as EntityComponent;
     case 'Light':
@@ -1281,6 +1286,13 @@ export function executeSceneCommands(
         }
         if (typeof cmd.patch.fogFar === 'number') {
           targetScene.fogFar = Math.max(1, cmd.patch.fogFar);
+          changed = true;
+        }
+        if (cmd.patch.dayNightCycle) {
+          targetScene.dayNightCycle = {
+            ...(targetScene.dayNightCycle ?? createDefaultDayNightCycle()),
+            ...cmd.patch.dayNightCycle,
+          };
           changed = true;
         }
         if (cmd.patch.postProcessing) {

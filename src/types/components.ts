@@ -84,6 +84,11 @@ export interface MeshRendererComponent extends BaseComponent {
   castShadow: boolean;
   receiveShadow: boolean;
   wireframe: boolean;
+  /** Phase 18: 3D GLB/GLTF Skeletal AnimationMixer settings */
+  animationClip?: string;
+  animationPlaying?: boolean;
+  animationLoop?: boolean;
+  animationSpeed?: number;
 }
 
 export type LightKind = 'directional' | 'point' | 'hemisphere';

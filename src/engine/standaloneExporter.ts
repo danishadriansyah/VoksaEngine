@@ -345,16 +345,53 @@ function stripTs(src) {
     .replace(/\\s+as\\s+[A-Za-z0-9_<>\\[\\]|.]+/g, '');
 }
 
+const animatedTileTexs = [];
 function makeTileMat(tileId) {
   const def = BUILTIN_TILES.find((t) => t.id === tileId) || BUILTIN_TILES[0];
   const c = document.createElement('canvas'); c.width = 16; c.height = 16;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = def.baseColor; ctx.fillRect(0, 0, 16, 16);
-  ctx.fillStyle = def.accentColor; ctx.fillRect(0, 0, 16, 2); ctx.fillRect(0, 0, 2, 16);
-  ctx.fillStyle = def.trimColor; ctx.fillRect(0, 14, 16, 2); ctx.fillRect(14, 0, 2, 16);
+  if (def.pattern === 'ladder') {
+    ctx.clearRect(0, 0, 16, 16);
+    ctx.fillStyle = def.accentColor; ctx.fillRect(2, 0, 2, 16); ctx.fillRect(12, 0, 2, 16);
+    ctx.fillStyle = def.trimColor; for (let y = 2; y < 16; y += 4) ctx.fillRect(3, y, 10, 2);
+  } else {
+    ctx.fillStyle = def.baseColor; ctx.fillRect(0, 0, 16, 16);
+    ctx.fillStyle = def.accentColor; ctx.fillRect(0, 2, 16, 3); ctx.fillRect(0, 9, 16, 3);
+    ctx.fillStyle = def.trimColor; ctx.fillRect(2, 2, 5, 2); ctx.fillRect(9, 10, 5, 2);
+  }
   const tex = new THREE.CanvasTexture(c);
   tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, metalness: def.pattern === 'copper' ? 0.35 : 0.08 });
+  if (def.animated) {
+    tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+    animatedTileTexs.push({ tex, sx: def.pattern === 'water' ? 0.35 : 0.22, sy: def.pattern === 'lava' ? 0.08 : 0 });
+  }
+  return new THREE.MeshStandardMaterial({
+    map: tex,
+    roughness: def.pattern === 'ice' ? 0.18 : 0.82,
+    metalness: def.pattern === 'copper' ? 0.35 : 0.08,
+    emissive: def.pattern === 'lava' ? new THREE.Color('#c2410c') : def.pattern === 'bounce' ? new THREE.Color('#14532d') : new THREE.Color('#000000'),
+    alphaTest: def.pattern === 'ladder' ? 0.4 : 0,
+    transparent: def.pattern === 'water' || def.pattern === 'ladder',
+    opacity: def.pattern === 'water' ? 0.72 : 1,
+  });
+}
+
+function evalDayNight(hRaw) {
+  const h = ((hRaw % 24) + 24) % 24;
+  const stops = [
+    [0, [11,14,28], [46,62,108], 0.36, [110,145,220], 0.35],
+    [5.5, [34,28,52], [130,96,118], 0.52, [232,134,88], 0.75],
+    [7.5, [86,118,168], [188,174,164], 0.76, [255,212,162], 1.35],
+    [12.5, [108,158,214], [212,224,245], 0.92, [255,248,232], 1.65],
+    [17.5, [92,62,86], [196,128,106], 0.68, [244,132,78], 1.15],
+    [20, [22,22,42], [78,86,132], 0.44, [132,156,224], 0.48],
+    [24, [11,14,28], [46,62,108], 0.36, [110,145,220], 0.35],
+  ];
+  let a = stops[0], b = stops[stops.length - 1];
+  for (let i = 0; i < stops.length - 1; i++) if (h >= stops[i][0] && h <= stops[i + 1][0]) { a = stops[i]; b = stops[i + 1]; break; }
+  const t = Math.max(0, Math.min(1, (h - a[0]) / Math.max(0.001, b[0] - a[0])));
+  const lc = (x, y) => new THREE.Color((x[0]+(y[0]-x[0])*t)/255, (x[1]+(y[1]-x[1])*t)/255, (x[2]+(y[2]-x[2])*t)/255);
+  return { sky: lc(a[1], b[1]), amb: lc(a[2], b[2]), ambI: a[3] + (b[3] - a[3]) * t, sun: lc(a[4], b[4]), sunI: a[5] + (b[5] - a[5]) * t, elev: ((h - 6) / 24) * Math.PI * 2 };
 }
 
 function bootGame(sourceProject) {
@@ -394,7 +431,9 @@ function bootGame(sourceProject) {
   const threeScene = new THREE.Scene();
   threeScene.background = new THREE.Color(sceneData.backgroundColor || '#0f1118');
   if (sceneData.fogEnabled) threeScene.fog = new THREE.Fog(sceneData.fogColor || sceneData.backgroundColor, sceneData.fogNear ?? 12, sceneData.fogFar ?? 32);
-  threeScene.add(new THREE.AmbientLight(sceneData.ambientLightColor || '#8d9ec4', sceneData.ambientLightIntensity ?? 0.68));
+  const ambientLightObj = new THREE.AmbientLight(sceneData.ambientLightColor || '#8d9ec4', sceneData.ambientLightIntensity ?? 0.68);
+  threeScene.add(ambientLightObj);
+  const glbMixers = [];
 
   const fallbackCam = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 200);
   fallbackCam.position.set(0, 3.5, 8.5);
@@ -606,6 +645,18 @@ function bootGame(sourceProject) {
           gltfLoader.load(project.assets[c.assetId].dataUrl, (gltf) => {
             gltf.scene.traverse((ch) => { if (ch.isMesh) { ch.castShadow = c.castShadow; ch.receiveShadow = c.receiveShadow; } });
             group.add(gltf.scene);
+            if (gltf.animations && gltf.animations.length > 0) {
+              const mixer = new THREE.AnimationMixer(gltf.scene);
+              const q = (c.animationClip || '').trim().toLowerCase();
+              const clip = (q ? gltf.animations.find((a) => a.name.toLowerCase() === q) || gltf.animations.find((a) => a.name.toLowerCase().includes(q)) : null) || gltf.animations[0];
+              if (clip) {
+                const act = mixer.clipAction(clip);
+                act.setLoop(c.animationLoop !== false ? THREE.LoopRepeat : THREE.LoopOnce, c.animationLoop !== false ? Infinity : 1);
+                act.clampWhenFinished = c.animationLoop === false;
+                if (c.animationPlaying !== false) act.play();
+              }
+              glbMixers.push({ mixer, speed: c.animationSpeed ?? 1, playing: c.animationPlaying !== false });
+            }
           });
         } else {
           const g = c.primitive === 'sphere' ? new THREE.SphereGeometry(0.5, 20, 16) : c.primitive === 'cylinder' ? new THREE.CylinderGeometry(0.5, 0.5, 1, 18) : c.primitive === 'plane' ? new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2) : new THREE.BoxGeometry(1, 1, 1);
@@ -818,7 +869,9 @@ function bootGame(sourceProject) {
           for (const [k, tid] of Object.entries(layer.tiles || {})) {
             const pts = parseTileKey(k); if (!pts || !tid) continue;
             const cx = ent.transform.position[0] + pts[0] * cell, cy = ent.transform.position[1] + pts[1] * cell, cz = ent.transform.position[2] + pts[2] * cell + (layer.zOffset || 0);
-            solids.push({ id: ent.id, oneWay: false, slope: 'none', minX: cx - half, maxX: cx + half, minY: cy - half, maxY: cy + half, minZ: cz - hz, maxZ: cz + hz });
+            const tDef = BUILTIN_TILES.find((t) => t.id === tid) || BUILTIN_TILES[0];
+            const tb = { id: ent.id, oneWay: false, slope: 'none', tileBehavior: tDef.behavior || 'solid', tileDamage: tDef.damagePerTouch || 0, tileBounce: tDef.bounceVelocity || 0, minX: cx - half, maxX: cx + half, minY: cy - half, maxY: cy + half, minZ: cz - hz, maxZ: cz + hz };
+            (tDef.solid === false ? triggers : solids).push(tb);
           }
         }
       }
@@ -1566,6 +1619,17 @@ function bootGame(sourceProject) {
         });
         if (dirty) p.inst.instanceMatrix.needsUpdate = true;
       }
+    }
+
+    for (const at of animatedTileTexs) { at.tex.offset.x = (at.tex.offset.x + at.sx * rawDt) % 1; at.tex.offset.y = (at.tex.offset.y + at.sy * rawDt) % 1; }
+    for (const gm of glbMixers) { if (gm.playing) gm.mixer.update(simDt * (gm.speed || 1)); }
+    if (sceneData.dayNightCycle && sceneData.dayNightCycle.enabled) {
+      if (sceneData.dayNightCycle.autoAdvance) sceneData.dayNightCycle.timeOfDay = (sceneData.dayNightCycle.timeOfDay + (simDt / Math.max(5, sceneData.dayNightCycle.cycleDurationSec || 120)) * 24) % 24;
+      const dnS = evalDayNight(sceneData.dayNightCycle.timeOfDay);
+      threeScene.background = dnS.sky;
+      if (threeScene.fog) threeScene.fog.color.copy(dnS.sky);
+      ambientLightObj.color.copy(dnS.amb); ambientLightObj.intensity = dnS.ambI;
+      for (const rc of records.values()) for (const l of rc.lights) if (l.light.isDirectionalLight) { l.light.color.copy(dnS.sun); l.light.intensity = dnS.sunI; l.light.position.set(Math.cos(dnS.elev) * 14, Math.max(1.8, Math.sin(dnS.elev) * 14), 6); }
     }
 
     renderer.render(threeScene, renderCam);
