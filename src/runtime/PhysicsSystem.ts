@@ -34,6 +34,20 @@ export interface MoveAndSlideResult {
   collidedEntityIds: string[];
 }
 
+export interface RaycastHit {
+  entityId: string;
+  point: Vec3;
+  normal: Vec3;
+  distance: number;
+  source: 'collider' | 'tilemap';
+}
+
+export interface RaycastOptions {
+  excludeEntityId?: string;
+  excludeEntityIds?: string[];
+  includeTriggers?: boolean;
+}
+
 const EPS = 0.0005;
 
 export function aabbIntersects(a: WorldAabb, b: WorldAabb): boolean {
@@ -368,4 +382,93 @@ export function moveAndSlide(
     hitWallZ,
     collidedEntityIds: Array.from(hitSet),
   };
+}
+
+/**
+ * Slab-method 2D/3D Raycast against all visible Colliders & collidable Tilemap cells.
+ * Equivalent to Unity `Physics.Raycast` / Godot `RayCast2D/3D`.
+ */
+export function raycastScene(
+  scene: Scene,
+  origin: Vec3,
+  direction: Vec3,
+  maxDistance = 30,
+  options: RaycastOptions = {}
+): RaycastHit | null {
+  const len = Math.hypot(direction[0], direction[1], direction[2]);
+  if (len <= 1e-6 || maxDistance <= 0) return null;
+  const dx = direction[0] / len;
+  const dy = direction[1] / len;
+  const dz = direction[2] / len;
+
+  const excluded = new Set<string>(options.excludeEntityIds ?? []);
+  if (options.excludeEntityId) excluded.add(options.excludeEntityId);
+
+  const { solids, triggers } = collectSceneColliders(scene);
+  const candidates = options.includeTriggers ? [...solids, ...triggers] : solids;
+
+  let bestHit: RaycastHit | null = null;
+  let bestDist = maxDistance;
+
+  for (const box of candidates) {
+    if (excluded.has(box.entityId)) continue;
+
+    let tMin = 0;
+    let tMax = bestDist;
+    let hitNormal: Vec3 = [0, 0, 0];
+
+    const axes: Array<[number, number, number, number, Vec3, Vec3]> = [
+      [origin[0], dx, box.minX, box.maxX, [-1, 0, 0], [1, 0, 0]],
+      [origin[1], dy, box.minY, box.maxY, [0, -1, 0], [0, 1, 0]],
+      [origin[2], dz, box.minZ, box.maxZ, [0, 0, -1], [0, 0, 1]],
+    ];
+
+    let miss = false;
+    for (const [o, d, minB, maxB, nNeg, nPos] of axes) {
+      if (Math.abs(d) < 1e-7) {
+        if (o < minB || o > maxB) {
+          miss = true;
+          break;
+        }
+      } else {
+        let t1 = (minB - o) / d;
+        let t2 = (maxB - o) / d;
+        let nearNormal = nNeg;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+          nearNormal = nPos;
+        }
+        if (t1 > tMin) {
+          tMin = t1;
+          hitNormal = nearNormal;
+        }
+        if (t2 < tMax) {
+          tMax = t2;
+        }
+        if (tMin > tMax) {
+          miss = true;
+          break;
+        }
+      }
+    }
+
+    if (!miss && tMin >= 0 && tMin <= bestDist) {
+      bestDist = tMin;
+      bestHit = {
+        entityId: box.entityId,
+        point: [
+          Math.round((origin[0] + dx * tMin) * 10000) / 10000,
+          Math.round((origin[1] + dy * tMin) * 10000) / 10000,
+          Math.round((origin[2] + dz * tMin) * 10000) / 10000,
+        ],
+        normal: hitNormal,
+        distance: Math.round(tMin * 10000) / 10000,
+        source: box.source,
+      };
+    }
+  }
+
+  return bestHit;
 }

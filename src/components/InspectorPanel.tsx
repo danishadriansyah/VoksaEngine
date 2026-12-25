@@ -885,6 +885,38 @@ export function InspectorPanel() {
               </label>
             </div>
 
+            <div className="flex items-center gap-3 text-[11px] text-[#5cd6ed]">
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(hud.showTitleScreen)}
+                  onChange={(e) =>
+                    executeCommands([
+                      {
+                        type: 'UPDATE_HUD',
+                        patch: { showTitleScreen: e.target.checked },
+                      },
+                    ])
+                  }
+                  className="accent-[#5cd6ed]"
+                />
+                <span>Title Screen</span>
+              </label>
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={hud.showHotbar !== false}
+                  onChange={(e) =>
+                    executeCommands([
+                      { type: 'UPDATE_HUD', patch: { showHotbar: e.target.checked } },
+                    ])
+                  }
+                  className="accent-[#5cd6ed]"
+                />
+                <span>Inventory Hotbar</span>
+              </label>
+            </div>
+
             <div className="grid grid-cols-3 gap-1.5">
               <label className="space-y-0.5">
                 <span className="text-[10px] text-[#76767d]">Start HP</span>
@@ -2570,6 +2602,46 @@ export function InspectorPanel() {
                 />
               </label>
             </div>
+            <div className="space-y-1.5 border-t border-[#2f3035] pt-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-1.5 text-[11px] text-[#5cd6ed] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(comp.usePathfinding)}
+                    onChange={(e) =>
+                      patchComponent(comp.id, { usePathfinding: e.target.checked })
+                    }
+                    className="accent-[#5cd6ed]"
+                  />
+                  <span>Grid A* Pathfinding</span>
+                </label>
+                {comp.usePathfinding && (
+                  <select
+                    value={comp.navPlane ?? 'xy'}
+                    onChange={(e) =>
+                      patchComponent(comp.id, { navPlane: e.target.value })
+                    }
+                    className="bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-0.5 font-mono text-[10px]"
+                  >
+                    <option value="xy">XY Plane</option>
+                    <option value="xz">XZ TopDown</option>
+                  </select>
+                )}
+              </div>
+              <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(comp.requireLineOfSight)}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      requireLineOfSight: e.target.checked,
+                    })
+                  }
+                  className="accent-[#e07a42]"
+                />
+                <span>Require Raycast Line-of-Sight</span>
+              </label>
+            </div>
           </div>
         );
 
@@ -3040,6 +3112,7 @@ export function InspectorPanel() {
                     <option value="TRIGGER_GAME_OVER">Trigger Game Over</option>
                     <option value="ADD_SCORE">Add Score (+N)</option>
                     <option value="MODIFY_HP">Modify HP (+/-N)</option>
+                    <option value="GIVE_ITEM">Give Inventory Item</option>
                     <option value="START_DIALOGUE">Start Dialogue (ID)</option>
                     <option value="PLAY_SFX">Play Retro SFX</option>
                     <option value="PLAY_AUDIO">Play Audio Clip</option>

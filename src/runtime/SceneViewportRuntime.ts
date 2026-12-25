@@ -741,6 +741,26 @@ export class SceneViewportRuntime {
     this.gameplayRuntime.loadGameSlot(this.currentProject);
   }
 
+  startFromTitle(): void {
+    if (!this.currentProject) return;
+    this.gameplayRuntime.startFromTitle(this.currentProject);
+  }
+
+  togglePause(): void {
+    if (!this.currentProject) return;
+    this.gameplayRuntime.togglePause(this.currentProject);
+  }
+
+  selectHotbarSlot(index: number): void {
+    if (!this.currentProject) return;
+    this.gameplayRuntime.selectHotbarSlot(this.currentProject, index);
+  }
+
+  useHotbarSlot(index?: number): void {
+    if (!this.currentProject) return;
+    this.gameplayRuntime.useHotbarSlot(this.currentProject, index);
+  }
+
   setPlayState(state: PlayState): void {
     const prevState = this.playState;
     this.playState = state;

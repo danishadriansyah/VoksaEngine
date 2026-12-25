@@ -209,6 +209,15 @@ export interface HudCustomWidget {
   y: number;
 }
 
+export interface InventorySlot {
+  id: string;
+  name: string;
+  icon: 'sword' | 'potion' | 'key' | 'fireball' | 'shield' | 'gem';
+  count: number;
+  effect?: 'heal' | 'score' | 'projectile' | 'none';
+  effectValue?: number;
+}
+
 export interface HudConfig {
   enabled: boolean;
   showHpBar: boolean;
@@ -225,6 +234,12 @@ export interface HudConfig {
   bannerText: string;
   bannerPos?: HudPos;
   customWidgets?: HudCustomWidget[];
+  /** Phase 10: Interactive Title Screen & Inventory Hotbar */
+  showTitleScreen?: boolean;
+  titleSubtitle?: string;
+  showHotbar?: boolean;
+  hotbarSlots?: InventorySlot[];
+  activeHotbarIndex?: number;
 }
 
 export interface AudioMixerSettings {

@@ -1,6 +1,7 @@
 import type { ParticlePreset } from '../types/components';
-import type { EntityNode, Scene, Vec3 } from '../types/project';
+import type { EntityNode, InventorySlot, Scene, Vec3 } from '../types/project';
 import type { RetroSfxName } from './AudioMixer';
+import type { RaycastHit } from './PhysicsSystem';
 
 export interface RuntimeInputState {
   keysDown: Set<string>;
@@ -29,6 +30,13 @@ export interface ScriptRuntimeContext {
   startDialogue: (dialogueAssetId: string) => void;
   playClip: (clipNameOrId: string) => void;
   setAnimParam: (paramName: string, value: number | boolean) => void;
+  raycast: (origin: Vec3, direction: Vec3, maxDistance?: number) => RaycastHit | null;
+  findPath: (goal: Vec3, plane?: 'xy' | 'xz') => Vec3[];
+  inventory: {
+    addItem: (slot: Omit<InventorySlot, 'id'>) => void;
+    useSlot: (index: number) => boolean;
+    hasItem: (name: string) => boolean;
+  };
   spawnPrefab: (prefabId: string, position?: Vec3) => EntityNode | null;
   damage: (entityId: string, amount: number) => void;
   loadScene: (sceneId: string, spawnPos?: Vec3) => void;

@@ -29,6 +29,7 @@ import type {
   DialogueNode,
   EntityNode,
   HudConfig,
+  InventorySlot,
   PrefabAsset,
   Scene,
   Vec3,
@@ -39,11 +40,13 @@ import {
   resolveNextAnimatorState,
 } from './AnimationRuntime';
 import type { RetroSfxName } from './AudioMixer';
+import { findGridPath } from './PathfindingSystem';
 import {
   aabbIntersects,
   collectSceneColliders,
   getCharacterAabb,
   moveAndSlide,
+  raycastScene,
 } from './PhysicsSystem';
 import {
   compileUserScript,
@@ -79,7 +82,7 @@ interface EntitySimState {
   activeTriggers: Set<string>;
 }
 
-export type GameStatus = 'playing' | 'game_over' | 'victory';
+export type GameStatus = 'title' | 'playing' | 'paused' | 'game_over' | 'victory';
 
 export interface ActiveDialogueState {
   assetId: string;
@@ -155,6 +158,7 @@ export class GameplayRuntime {
     { code: string; hooks: CompiledScriptHooks }
   >();
   private started = false;
+  private titleDismissed = false;
   private hooks: GameplayRuntimeHooks;
   private activeDialogue: ActiveDialogueState | null = null;
   private interactPrompt: string | null = null;
@@ -172,6 +176,7 @@ export class GameplayRuntime {
     this.simStates.clear();
     this.compiledScripts.clear();
     this.started = false;
+    this.titleDismissed = false;
     this.activeDialogue = null;
     this.interactPrompt = null;
     this.gameStatus = 'playing';
@@ -197,11 +202,17 @@ export class GameplayRuntime {
     const hud = this.ensureHud(project);
     const scene = getActiveScene(project);
     const fadeActive = this.sceneFadeTimerMs > 0;
-    const sig = `${hud.enabled}:${hud.hpCurrent}/${hud.hpMax}:${hud.scoreValue}:${hud.bannerText}:${this.activeDialogue?.assetId ?? ''}:${this.activeDialogue?.node.id ?? ''}:${this.interactPrompt ?? ''}:${this.gameStatus}:${scene.name}:${fadeActive}:${this.statusToast ?? ''}`;
+    const hotbarSig = (hud.hotbarSlots ?? [])
+      .map((s) => `${s.id}:${s.count}`)
+      .join(',');
+    const sig = `${hud.enabled}:${hud.hpCurrent}/${hud.hpMax}:${hud.scoreValue}:${hud.bannerText}:${hud.activeHotbarIndex ?? 0}:${hotbarSig}:${this.activeDialogue?.assetId ?? ''}:${this.activeDialogue?.node.id ?? ''}:${this.interactPrompt ?? ''}:${this.gameStatus}:${scene.name}:${fadeActive}:${this.statusToast ?? ''}`;
     if (sig === this.lastUiSignature) return;
     this.lastUiSignature = sig;
     this.hooks.onUiChange?.({
-      hud: { ...hud },
+      hud: {
+        ...hud,
+        hotbarSlots: (hud.hotbarSlots ?? []).map((s) => ({ ...s })),
+      },
       activeDialogue: this.activeDialogue
         ? {
             ...this.activeDialogue,
@@ -566,6 +577,135 @@ export class GameplayRuntime {
     this.emitUiIfChanged(project);
   }
 
+  startFromTitle(project: VoksaProject): void {
+    this.titleDismissed = true;
+    if (this.gameStatus === 'title') {
+      this.gameStatus = 'playing';
+      this.hooks.onPlayRetroSfx?.('checkpoint');
+      this.emitUiIfChanged(project);
+    }
+  }
+
+  togglePause(project: VoksaProject): void {
+    if (this.gameStatus === 'playing') {
+      this.gameStatus = 'paused';
+      this.emitUiIfChanged(project);
+    } else if (this.gameStatus === 'paused') {
+      this.gameStatus = 'playing';
+      this.emitUiIfChanged(project);
+    }
+  }
+
+  selectHotbarSlot(project: VoksaProject, index: number): void {
+    const hud = this.ensureHud(project);
+    const slots = hud.hotbarSlots ?? [];
+    if (index < 0 || index >= slots.length) return;
+    hud.activeHotbarIndex = index;
+    this.emitUiIfChanged(project);
+  }
+
+  addInventoryItem(
+    project: VoksaProject,
+    item: Omit<InventorySlot, 'id'>
+  ): void {
+    const hud = this.ensureHud(project);
+    const slots = hud.hotbarSlots ?? [];
+    const existing = slots.find(
+      (s) => s.name.toLowerCase() === item.name.toLowerCase()
+    );
+    if (existing) {
+      existing.count += Math.max(1, item.count);
+    } else {
+      slots.push({
+        id: generateId('item'),
+        ...item,
+        count: Math.max(1, item.count),
+      });
+    }
+    hud.hotbarSlots = slots;
+    this.hooks.onPlayRetroSfx?.('coin');
+    this.showStatusToast(`+${item.count} ${item.name}`);
+    this.emitUiIfChanged(project);
+  }
+
+  hasInventoryItem(project: VoksaProject, name: string): boolean {
+    const hud = this.ensureHud(project);
+    return (hud.hotbarSlots ?? []).some(
+      (s) => s.name.toLowerCase() === name.toLowerCase() && s.count > 0
+    );
+  }
+
+  useHotbarSlot(project: VoksaProject, slotIndex?: number): boolean {
+    const hud = this.ensureHud(project);
+    const slots = hud.hotbarSlots ?? [];
+    const idx = slotIndex ?? hud.activeHotbarIndex ?? 0;
+    const slot = slots[idx];
+    if (!slot || slot.count <= 0) return false;
+    hud.activeHotbarIndex = idx;
+
+    const scene = getActiveScene(project);
+    const player = Object.values(scene.entities).find(
+      (e) =>
+        e.visible &&
+        e.components.some((c) => c.type === 'CharacterController' && c.enabled)
+    );
+
+    if (slot.effect === 'heal') {
+      const healVal = slot.effectValue || 30;
+      hud.hpCurrent = Math.min(hud.hpMax, hud.hpCurrent + healVal);
+      if (player) {
+        const hp = player.components.find(
+          (c): c is HealthComponent => c.type === 'Health' && c.syncWithHud
+        );
+        if (hp) hp.current = hud.hpCurrent;
+        this.hooks.onSpawnParticleBurst?.(player.id, 14, 'arcane');
+      }
+      slot.count -= 1;
+      this.hooks.onPlayRetroSfx?.('checkpoint');
+      this.showStatusToast(`Used ${slot.name} (+${healVal} HP)`);
+      this.emitUiIfChanged(project);
+      return true;
+    }
+
+    if (slot.effect === 'score') {
+      const pts = slot.effectValue || 50;
+      hud.scoreValue += pts;
+      slot.count -= 1;
+      this.hooks.onPlayRetroSfx?.('coin');
+      this.showStatusToast(`Used ${slot.name} (+${pts} ${hud.scoreLabel})`);
+      this.emitUiIfChanged(project);
+      return true;
+    }
+
+    if (slot.effect === 'projectile' && player) {
+      const ctrl = player.components.find(
+        (c): c is CharacterControllerComponent => c.type === 'CharacterController'
+      );
+      const sim = this.getSimState(player.id);
+      const dirX = sim.facingDir === 'left' ? -1 : 1;
+      const prefabId = ctrl?.projectilePrefabId ?? 'prefab_forge_bolt';
+      this.spawnPrefab(
+        project,
+        prefabId,
+        [
+          player.transform.position[0] + dirX * 0.65,
+          player.transform.position[1] + 0.55,
+          player.transform.position[2],
+        ],
+        { direction: [dirX, 0, 0], damage: slot.effectValue || 25, owner: 'player' }
+      );
+      slot.count -= 1;
+      this.hooks.onPlayRetroSfx?.('attack');
+      this.showStatusToast(`Cast ${slot.name}`);
+      this.emitUiIfChanged(project);
+      return true;
+    }
+
+    this.showStatusToast(`Equipped ${slot.name}`);
+    this.emitUiIfChanged(project);
+    return true;
+  }
+
   private getSimState(entityId: string): EntitySimState {
     let state = this.simStates.get(entityId);
     if (!state) {
@@ -680,6 +820,20 @@ export class GameplayRuntime {
       },
       setAnimParam: (paramName, value) => {
         this.setAnimatorParameter(entity, paramName, value);
+      },
+      raycast: (origin, direction, maxDistance = 30) =>
+        raycastScene(scene, origin, direction, maxDistance, {
+          excludeEntityId: entity.id,
+        }),
+      findPath: (goal, plane = 'xy') =>
+        findGridPath(scene, entity.transform.position, goal, {
+          plane,
+          excludeEntityIds: [entity.id],
+        }),
+      inventory: {
+        addItem: (slot) => this.addInventoryItem(project, slot),
+        useSlot: (index) => this.useHotbarSlot(project, index),
+        hasItem: (name) => this.hasInventoryItem(project, name),
       },
       spawnPrefab: (prefabId, pos) =>
         this.spawnPrefab(project, prefabId, pos ?? entity.transform.position),
@@ -822,6 +976,21 @@ export class GameplayRuntime {
         this.emitUiIfChanged(project);
         break;
       }
+      case 'GIVE_ITEM': {
+        const [nameRaw, iconRaw, countRaw, effectRaw, effectValRaw] = (
+          rule.actionValue || 'Ember Gem|gem|1|score|25'
+        )
+          .split('|')
+          .map((s) => s.trim());
+        this.addInventoryItem(project, {
+          name: nameRaw || 'Item',
+          icon: (iconRaw as InventorySlot['icon']) || 'gem',
+          count: Math.max(1, parseInt(countRaw || '1', 10) || 1),
+          effect: (effectRaw as InventorySlot['effect']) || 'none',
+          effectValue: parseFloat(effectValRaw || '0') || 0,
+        });
+        break;
+      }
       case 'START_DIALOGUE': {
         if (rule.actionValue) {
           this.startDialogue(project, rule.actionValue);
@@ -909,9 +1078,58 @@ export class GameplayRuntime {
       if (this.statusToastTimerMs <= 0) this.statusToast = null;
     }
 
+    // Initialize Title Screen gate if configured
+    if (
+      !this.titleDismissed &&
+      !this.started &&
+      this.ensureHud(project).showTitleScreen &&
+      this.gameStatus === 'playing'
+    ) {
+      this.gameStatus = 'title';
+      this.emitUiIfChanged(project);
+      return;
+    }
+
+    if (this.gameStatus === 'title') {
+      if (
+        input.keysPressedThisFrame.has('Enter') ||
+        input.keysPressedThisFrame.has('Space')
+      ) {
+        this.startFromTitle(project);
+      } else {
+        this.emitUiIfChanged(project);
+      }
+      return;
+    }
+
+    // Pause Menu toggle [Escape / P] when not inside Dialogue
+    if (
+      !this.activeDialogue &&
+      (this.gameStatus === 'playing' || this.gameStatus === 'paused') &&
+      (input.keysPressedThisFrame.has('Escape') ||
+        input.keysPressedThisFrame.has('KeyP'))
+    ) {
+      this.togglePause(project);
+      return;
+    }
+
     if (this.gameStatus !== 'playing') {
       this.emitUiIfChanged(project);
       return;
+    }
+
+    // Hotbar quick-select (1-5) & use item (Q / U)
+    for (let i = 0; i < 5; i++) {
+      if (input.keysPressedThisFrame.has(`Digit${i + 1}`)) {
+        this.selectHotbarSlot(project, i);
+      }
+    }
+    if (
+      !this.activeDialogue &&
+      (input.keysPressedThisFrame.has('KeyQ') ||
+        input.keysPressedThisFrame.has('KeyU'))
+    ) {
+      this.useHotbarSlot(project);
     }
 
     const scene = getActiveScene(project);
@@ -1385,15 +1603,61 @@ export class GameplayRuntime {
     );
 
     let desiredVx = 0;
+    let desiredVz = 0;
     if (ai.behavior !== 'stationary') {
       let chasing = false;
       if (ai.behavior === 'chase' && player) {
         const dx = player.transform.position[0] - enemy.transform.position[0];
         const dy = player.transform.position[1] - enemy.transform.position[1];
-        if (Math.hypot(dx, dy) <= ai.detectRange && Math.abs(dx) > 0.2) {
+        const dz = player.transform.position[2] - enemy.transform.position[2];
+        const distToPlayer = Math.hypot(dx, dy, dz);
+        let canSee = distToPlayer <= ai.detectRange;
+
+        if (canSee && ai.requireLineOfSight) {
+          const hit = raycastScene(
+            scene,
+            [
+              enemy.transform.position[0],
+              enemy.transform.position[1] + 0.45,
+              enemy.transform.position[2],
+            ],
+            [dx, dy, dz],
+            distToPlayer,
+            { excludeEntityIds: [enemy.id, player.id] }
+          );
+          if (hit) canSee = false;
+        }
+
+        if (canSee && distToPlayer > 0.25) {
           chasing = true;
-          sim.patrolDir = dx > 0 ? 1 : -1;
-          desiredVx = sim.patrolDir * ai.moveSpeed * 1.2;
+          if (ai.usePathfinding) {
+            const plane = ai.navPlane ?? 'xy';
+            const path = findGridPath(
+              scene,
+              enemy.transform.position,
+              player.transform.position,
+              {
+                plane,
+                cellSize: 1,
+                excludeEntityIds: [enemy.id, player.id],
+              }
+            );
+            const wp = path[0];
+            if (wp) {
+              const wx = wp[0] - enemy.transform.position[0];
+              const wz = wp[2] - enemy.transform.position[2];
+              const wLen = Math.hypot(wx, wz) || 1;
+              desiredVx = (wx / wLen) * ai.moveSpeed * 1.15;
+              desiredVz = plane === 'xz' ? (wz / wLen) * ai.moveSpeed * 1.15 : 0;
+              if (Math.abs(wx) > 0.05) sim.patrolDir = wx > 0 ? 1 : -1;
+            } else if (Math.abs(dx) > 0.2) {
+              sim.patrolDir = dx > 0 ? 1 : -1;
+              desiredVx = sim.patrolDir * ai.moveSpeed * 1.15;
+            }
+          } else if (Math.abs(dx) > 0.2) {
+            sim.patrolDir = dx > 0 ? 1 : -1;
+            desiredVx = sim.patrolDir * ai.moveSpeed * 1.2;
+          }
         }
       }
       if (!chasing) {
@@ -1413,6 +1677,7 @@ export class GameplayRuntime {
     }
 
     sim.velocity[0] = desiredVx + sim.knockbackVel[0];
+    sim.velocity[2] = desiredVz;
     sim.velocity[1] += ai.gravity * dt;
 
     // Exclude player from enemy solid blockers so contact damage overlap succeeds
@@ -1424,7 +1689,7 @@ export class GameplayRuntime {
     const result = moveAndSlide(
       scene,
       enemy,
-      [sim.velocity[0] * dt, sim.velocity[1] * dt, 0],
+      [sim.velocity[0] * dt, sim.velocity[1] * dt, sim.velocity[2] * dt],
       filteredSolids
     );
     enemy.transform.position = result.position;

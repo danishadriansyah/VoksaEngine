@@ -299,6 +299,7 @@ export function ViewportCanvas() {
 
       {/* Phase 3, 5 & 7 In-Game HUD, Visual Layout Designer & Game Over/Victory Overlay */}
       <HudCanvasOverlay
+        projectName={activeProject.name}
         playActive={playState !== 'stopped'}
         previewInEditor={hudPreviewInEditor}
         hudEditMode={hudEditMode}
@@ -319,6 +320,10 @@ export function ViewportCanvas() {
         }}
         onSaveSlot={() => runtimeRef.current?.saveGameSlot()}
         onLoadSlot={() => runtimeRef.current?.loadGameSlot()}
+        onStartFromTitle={() => runtimeRef.current?.startFromTitle()}
+        onTogglePause={() => runtimeRef.current?.togglePause()}
+        onSelectHotbar={(idx) => runtimeRef.current?.selectHotbarSlot(idx)}
+        onUseHotbar={(idx) => runtimeRef.current?.useHotbarSlot(idx)}
       />
 
       {/* Top-Left Floating Gizmo & Grid Toolbar */}

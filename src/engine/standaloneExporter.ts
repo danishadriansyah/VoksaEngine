@@ -117,6 +117,9 @@ export function generateStandaloneIndexHtml(
     #gameover-card { background: #1a1b20; border: 2px solid #e07a42; border-radius: 12px; padding: 24px; text-align: center; width: min(360px, 90vw); }
     #gameover-title { font: 800 22px system-ui, sans-serif; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 8px; }
     #gameover-sub { font-size: 13px; color: #b4b3bc; margin-bottom: 14px; }
+    #hotbar { display: none; position: absolute; bottom: 42px; left: 50%; transform: translateX(-50%); gap: 6px; padding: 6px 8px; border-radius: 8px; background: rgba(18,19,24,0.9); border: 1px solid #2f3035; pointer-events: auto; z-index: 15; }
+    .hb-slot { min-width: 48px; padding: 5px 6px; border-radius: 6px; background: #1a1b20; border: 1px solid #2f3035; color: #e3e2e8; font: 600 10px ui-monospace, monospace; cursor: pointer; text-align: center; }
+    .hb-slot.active { background: #3d2d25; border-color: #e07a42; color: #ffb692; }
   </style>
 </head>
 <body>
@@ -137,6 +140,7 @@ export function generateStandaloneIndexHtml(
     <div id="banner" class="hud-pos" style="left:50%;top:2.5%;"></div>
     <div id="score-panel" class="panel hud-pos" style="left:78%;top:2.5%;"><span id="score-label" style="font:600 11px ui-monospace,monospace;color:#76767d;margin-right:6px;">SCORE</span><span id="score-val" class="score-val">0</span></div>
     <div id="custom-hud"></div>
+    <div id="hotbar"></div>
     <div id="top-controls">
       <button id="btn-mute" class="btn" type="button">SFX: ON</button>
       ${showRestart ? '<button id="btn-restart" class="btn" type="button">Restart</button>' : ''}
@@ -458,10 +462,41 @@ function bootGame(sourceProject) {
         goEl.style.display = 'flex';
         const gt = document.getElementById('gameover-title');
         const gs = document.getElementById('gameover-sub');
-        gt.textContent = gameStatus === 'victory' ? 'Sanctum Cleared!' : 'Game Over';
-        gt.style.color = gameStatus === 'victory' ? '#ffb692' : '#f87171';
-        gs.textContent = 'Final ' + (hud.scoreLabel || 'SCORE') + ': ' + hud.scoreValue;
+        const btnEnd = document.getElementById('btn-retry-end');
+        if (gameStatus === 'paused') {
+          gt.textContent = 'Paused'; gt.style.color = '#5cd6ed';
+          gs.textContent = 'Press Esc or Resume to continue';
+          if (btnEnd) { btnEnd.textContent = 'Resume'; btnEnd.onclick = () => { gameStatus = 'playing'; renderHud(); }; }
+        } else if (gameStatus === 'title') {
+          gt.textContent = project.name || 'Voksa Game'; gt.style.color = '#ffb692';
+          gs.textContent = hud.titleSubtitle || 'Press Start to Play';
+          if (btnEnd) { btnEnd.textContent = 'Start Game'; btnEnd.onclick = () => { gameStatus = 'playing'; renderHud(); }; }
+        } else {
+          gt.textContent = gameStatus === 'victory' ? 'Sanctum Cleared!' : 'Game Over';
+          gt.style.color = gameStatus === 'victory' ? '#ffb692' : '#f87171';
+          gs.textContent = 'Final ' + (hud.scoreLabel || 'SCORE') + ': ' + hud.scoreValue;
+          if (btnEnd) { btnEnd.textContent = 'Play Again'; btnEnd.onclick = doRestart; }
+        }
       }
+    }
+    const hbEl = document.getElementById('hotbar');
+    if (hbEl) {
+      if (hud.enabled && hud.showHotbar && Array.isArray(hud.hotbarSlots) && hud.hotbarSlots.length > 0 && gameStatus === 'playing') {
+        hbEl.style.display = 'flex'; hbEl.innerHTML = '';
+        hud.hotbarSlots.slice(0, 5).forEach((sl, idx) => {
+          const btn = document.createElement('button');
+          btn.className = 'hb-slot' + ((hud.activeHotbarIndex || 0) === idx ? ' active' : '');
+          btn.textContent = (idx + 1) + ':' + sl.name.slice(0, 6) + ' x' + sl.count;
+          btn.onclick = () => {
+            if ((hud.activeHotbarIndex || 0) === idx && sl.count > 0) {
+              if (sl.effect === 'heal') { hud.hpCurrent = Math.min(hud.hpMax, hud.hpCurrent + (sl.effectValue || 30)); sl.count -= 1; audio.playSfx('checkpoint'); }
+              else if (sl.effect === 'score') { hud.scoreValue += (sl.effectValue || 50); sl.count -= 1; audio.playSfx('coin'); }
+            } else hud.activeHotbarIndex = idx;
+            renderHud();
+          };
+          hbEl.appendChild(btn);
+        });
+      } else { hbEl.style.display = 'none'; }
     }
     if (!activeDialogue) { dEl.style.display = 'none'; return; }
     dEl.style.display = 'block';
@@ -676,6 +711,13 @@ function bootGame(sourceProject) {
     const dt = Math.min(0.05, (now - lastT) / 1000);
     lastT = now; clock += dt;
 
+    if (gameStatus === 'title') {
+      if (keysPressed.has('Enter') || keysPressed.has('Space')) { gameStatus = 'playing'; renderHud(); }
+      keysPressed.clear(); renderer.render(threeScene, mainCamObj || fallbackCam); return;
+    }
+    if (!activeDialogue && (gameStatus === 'playing' || gameStatus === 'paused') && (keysPressed.has('Escape') || keysPressed.has('KeyP'))) {
+      gameStatus = gameStatus === 'playing' ? 'paused' : 'playing'; renderHud();
+    }
     if (gameStatus !== 'playing') { keysPressed.clear(); renderer.render(threeScene, mainCamObj || fallbackCam); return; }
 
     for (const s of simStates.values()) { if (s.inv > 0) s.inv = Math.max(0, s.inv - dt * 1000); }

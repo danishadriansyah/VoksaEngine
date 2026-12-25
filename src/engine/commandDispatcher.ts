@@ -98,6 +98,16 @@ export function createDefaultHud(): HudConfig {
     bannerText: '',
     bannerPos: { x: 42, y: 12 },
     customWidgets: [],
+    showTitleScreen: false,
+    titleSubtitle: 'HD-2D Action Adventure',
+    showHotbar: true,
+    activeHotbarIndex: 0,
+    hotbarSlots: [
+      { id: 'slot_blade', name: 'Forge Blade', icon: 'sword', count: 1, effect: 'none', effectValue: 0 },
+      { id: 'slot_potion', name: 'Ember Flask', icon: 'potion', count: 2, effect: 'heal', effectValue: 35 },
+      { id: 'slot_scroll', name: 'Bolt Scroll', icon: 'fireball', count: 3, effect: 'projectile', effectValue: 25 },
+      { id: 'slot_key', name: 'Sanctum Key', icon: 'key', count: 1, effect: 'score', effectValue: 50 },
+    ],
   };
 }
 
@@ -314,6 +324,9 @@ export function createDefaultComponent(
         knockbackForce: 5.5,
         gravity: -22,
         autoFlipX: true,
+        usePathfinding: false,
+        navPlane: 'xy',
+        requireLineOfSight: false,
         ...overrides,
       } as EntityComponent;
     case 'Projectile':

@@ -234,6 +234,12 @@ export interface EnemyAIComponent extends BaseComponent {
   knockbackForce: number;
   gravity: number;
   autoFlipX: boolean;
+  /** Phase 10: Enable Grid A* obstacle-avoidance pathfinding */
+  usePathfinding?: boolean;
+  /** Navigation plane for Grid A* ('xy' for 2D/platformer, 'xz' for top-down/3D) */
+  navPlane?: 'xy' | 'xz';
+  /** Require clear raycast line-of-sight before chasing player */
+  requireLineOfSight?: boolean;
 }
 
 export interface ProjectileComponent extends BaseComponent {
@@ -279,6 +285,7 @@ export type EventActionType =
   | 'TRIGGER_GAME_OVER'
   | 'ADD_SCORE'
   | 'MODIFY_HP'
+  | 'GIVE_ITEM'
   | 'START_DIALOGUE'
   | 'PLAY_SFX'
   | 'PLAY_AUDIO'

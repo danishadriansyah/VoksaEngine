@@ -1,20 +1,27 @@
 import {
   Flame,
   FolderOpen,
+  Gem,
   Heart,
+  KeyRound,
   MessageSquare,
   Move,
+  Pause,
+  Play,
   RotateCcw,
   Save,
+  Shield,
   Skull,
   Sparkles,
+  Sword,
   Trophy,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { RuntimeUiSnapshot } from '../runtime/GameplayRuntime';
-import type { HudConfig, HudPos } from '../types/project';
+import type { HudConfig, HudPos, InventorySlot } from '../types/project';
 
 interface HudCanvasOverlayProps {
+  projectName?: string;
   playActive: boolean;
   previewInEditor: boolean;
   hudEditMode: boolean;
@@ -28,6 +35,28 @@ interface HudCanvasOverlayProps {
   onRestartPlay?: () => void;
   onSaveSlot?: () => void;
   onLoadSlot?: () => void;
+  onStartFromTitle?: () => void;
+  onTogglePause?: () => void;
+  onSelectHotbar?: (index: number) => void;
+  onUseHotbar?: (index: number) => void;
+}
+
+function renderItemIcon(icon: InventorySlot['icon']) {
+  switch (icon) {
+    case 'sword':
+      return <Sword className="w-4 h-4 text-[#ffb692]" />;
+    case 'potion':
+      return <Heart className="w-4 h-4 text-[#f87171]" />;
+    case 'key':
+      return <KeyRound className="w-4 h-4 text-[#fbbf24]" />;
+    case 'fireball':
+      return <Flame className="w-4 h-4 text-[#e07a42]" />;
+    case 'shield':
+      return <Shield className="w-4 h-4 text-[#5cd6ed]" />;
+    case 'gem':
+    default:
+      return <Gem className="w-4 h-4 text-[#c084fc]" />;
+  }
 }
 
 type DragTarget =
@@ -37,6 +66,7 @@ type DragTarget =
   | { kind: 'custom'; id: string };
 
 export function HudCanvasOverlay({
+  projectName = 'Voksa Game',
   playActive,
   previewInEditor,
   hudEditMode,
@@ -50,6 +80,10 @@ export function HudCanvasOverlay({
   onRestartPlay,
   onSaveSlot,
   onLoadSlot,
+  onStartFromTitle,
+  onTogglePause,
+  onSelectHotbar,
+  onUseHotbar,
 }: HudCanvasOverlayProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const hud = playActive && runtimeUi ? runtimeUi.hud : editorHud;
@@ -297,11 +331,22 @@ export function HudCanvasOverlay({
         </>
       )}
 
-      {/* Play Mode Quick Save / Load Pills & Status Toast */}
+      {/* Play Mode Quick Save / Load / Pause Pills & Status Toast */}
       {playActive && (
         <div className="absolute bottom-10 right-3 z-20 flex flex-col items-end gap-1.5">
           {onSaveSlot && onLoadSlot && (
             <div className="flex items-center gap-1 pointer-events-auto">
+              {onTogglePause && (
+                <button
+                  type="button"
+                  onClick={onTogglePause}
+                  title="Pause Menu (Esc / P)"
+                  className="flex items-center gap-1 px-2 py-1 rounded bg-[#121318]/90 hover:bg-[#292a2f] border border-[#2f3035] font-mono text-[10px] text-[#b4b3bc] hover:text-[#e3e2e8] cursor-pointer"
+                >
+                  <Pause className="w-3 h-3 text-[#e07a42]" />
+                  <span>Menu</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onSaveSlot}
@@ -328,6 +373,130 @@ export function HudCanvasOverlay({
               {statusToast}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Interactive Inventory Hotbar (Keys 1-5 select, Q/U or click to use) */}
+      {showHud &&
+        hud.showHotbar &&
+        (hud.hotbarSlots?.length ?? 0) > 0 &&
+        !activeDialogue &&
+        gameStatus === 'playing' && (
+          <div className="absolute bottom-9 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 bg-[#121318]/90 backdrop-blur border border-[#2f3035] rounded-lg px-2 py-1.5 shadow-xl pointer-events-auto">
+            {(hud.hotbarSlots ?? []).slice(0, 5).map((slot, idx) => {
+              const active = (hud.activeHotbarIndex ?? 0) === idx;
+              return (
+                <button
+                  key={slot.id}
+                  type="button"
+                  onClick={() => {
+                    if (active && onUseHotbar) onUseHotbar(idx);
+                    else if (onSelectHotbar) onSelectHotbar(idx);
+                  }}
+                  title={`${slot.name} [${idx + 1}] — Click again or press Q to use`}
+                  className={`relative w-11 h-11 rounded-md border flex flex-col items-center justify-center transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#3d2d25] border-[#e07a42] ring-1 ring-[#ffb692]/60'
+                      : 'bg-[#1a1b20] border-[#2f3035] hover:border-[#5cd6ed]'
+                  } ${slot.count <= 0 ? 'opacity-40' : ''}`}
+                >
+                  <span className="absolute top-0.5 left-1 font-mono text-[8px] text-[#76767d]">
+                    {idx + 1}
+                  </span>
+                  {renderItemIcon(slot.icon)}
+                  <span className="absolute bottom-0.5 right-1 font-mono text-[9px] font-bold text-[#e3e2e8]">
+                    x{slot.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+      {/* Interactive Title Screen Overlay */}
+      {playActive && gameStatus === 'title' && (
+        <div className="absolute inset-0 bg-[#090a10]/86 backdrop-blur-[4px] flex items-center justify-center pointer-events-auto z-40">
+          <div className="w-full max-w-md rounded-xl border-2 border-[#e07a42] bg-[#1a1b20]/95 p-7 text-center shadow-2xl space-y-5">
+            <div className="space-y-1.5">
+              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#5cd6ed]">
+                Voksa Engine Interactive
+              </div>
+              <h1 className="font-headline text-2xl font-bold tracking-wide text-[#ffb692]">
+                {projectName}
+              </h1>
+              {hud.titleSubtitle && (
+                <p className="text-xs text-[#b4b3bc]">{hud.titleSubtitle}</p>
+              )}
+            </div>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={onStartFromTitle}
+                className="w-full py-2.5 rounded-md bg-[#e07a42] hover:bg-[#ffb692] text-[#1a0a00] font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                <span>Start Game [Enter]</span>
+              </button>
+              {onLoadSlot && (
+                <button
+                  type="button"
+                  onClick={onLoadSlot}
+                  className="w-full py-2 rounded-md bg-[#292a2f] hover:bg-[#34343a] border border-[#3f4149] text-xs text-[#e3e2e8] cursor-pointer"
+                >
+                  Continue Saved Game [F9]
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Interactive Pause Menu Overlay */}
+      {playActive && gameStatus === 'paused' && (
+        <div className="absolute inset-0 bg-[#0a0b10]/78 backdrop-blur-[3px] flex items-center justify-center pointer-events-auto z-40">
+          <div className="w-full max-w-xs rounded-xl border border-[#5cd6ed] bg-[#1a1b20] p-5 text-center shadow-2xl space-y-3">
+            <h2 className="font-headline text-base font-bold uppercase tracking-wider text-[#5cd6ed]">
+              Paused
+            </h2>
+            <div className="flex flex-col gap-2">
+              {onTogglePause && (
+                <button
+                  type="button"
+                  onClick={onTogglePause}
+                  className="w-full py-2 rounded bg-[#e07a42] hover:bg-[#ffb692] text-[#1a0a00] font-semibold text-xs cursor-pointer"
+                >
+                  Resume [Esc]
+                </button>
+              )}
+              {onSaveSlot && (
+                <button
+                  type="button"
+                  onClick={onSaveSlot}
+                  className="w-full py-1.5 rounded bg-[#292a2f] hover:bg-[#34343a] border border-[#3f4149] text-xs text-[#e3e2e8] cursor-pointer"
+                >
+                  Quick Save [F5]
+                </button>
+              )}
+              {onLoadSlot && (
+                <button
+                  type="button"
+                  onClick={onLoadSlot}
+                  className="w-full py-1.5 rounded bg-[#292a2f] hover:bg-[#34343a] border border-[#3f4149] text-xs text-[#e3e2e8] cursor-pointer"
+                >
+                  Load Save [F9]
+                </button>
+              )}
+              {onRestartPlay && (
+                <button
+                  type="button"
+                  onClick={onRestartPlay}
+                  className="w-full py-1.5 rounded bg-[#3d2022] hover:bg-[#f87171] text-[#fca5a5] hover:text-[#1a0a00] border border-[#f87171]/50 text-xs cursor-pointer"
+                >
+                  Restart Level
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
