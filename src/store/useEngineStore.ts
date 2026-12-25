@@ -13,6 +13,7 @@ import {
 import type { RuntimeUiSnapshot } from '../runtime/GameplayRuntime';
 import type { PlayState, TileBrushConfig } from '../runtime/SceneViewportRuntime';
 import type { SceneCommand, SceneCommandResult } from '../types/commands';
+import type { EntityComponent } from '../types/components';
 import type { CameraMode, GizmoMode, VoksaProject } from '../types/project';
 import { useConsoleStore } from './useConsoleStore';
 
@@ -49,6 +50,8 @@ interface EngineStoreState {
   hudPreviewInEditor: boolean;
   hudEditMode: boolean;
   debugColliders: boolean;
+  showTouchControls: boolean;
+  copiedComponent: EntityComponent | null;
   stepSignal: number;
   focusSignal: number;
   resetCameraSignal: number;
@@ -73,6 +76,8 @@ interface EngineStoreState {
   toggleHudPreview: () => void;
   toggleHudEditMode: () => void;
   toggleDebugColliders: () => void;
+  toggleTouchControls: () => void;
+  setCopiedComponent: (comp: EntityComponent | null) => void;
   toggleAiDrawer: () => void;
   setStats: (stats: { fps: number; entities: number; drawCalls: number }) => void;
   triggerFocus: () => void;
@@ -112,6 +117,8 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
   hudPreviewInEditor: false,
   hudEditMode: false,
   debugColliders: false,
+  showTouchControls: false,
+  copiedComponent: null,
   stepSignal: 0,
   focusSignal: 0,
   resetCameraSignal: 0,
@@ -281,6 +288,16 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
 
   toggleDebugColliders: () =>
     set((s) => ({ debugColliders: !s.debugColliders })),
+
+  toggleTouchControls: () =>
+    set((s) => ({ showTouchControls: !s.showTouchControls })),
+
+  setCopiedComponent: (comp) =>
+    set({
+      copiedComponent: comp
+        ? (JSON.parse(JSON.stringify(comp)) as EntityComponent)
+        : null,
+    }),
 
   toggleAiDrawer: () => set((s) => ({ aiDrawerOpen: !s.aiDrawerOpen })),
 

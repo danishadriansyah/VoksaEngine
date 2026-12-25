@@ -120,6 +120,12 @@ export function generateStandaloneIndexHtml(
     #hotbar { display: none; position: absolute; bottom: 42px; left: 50%; transform: translateX(-50%); gap: 6px; padding: 6px 8px; border-radius: 8px; background: rgba(18,19,24,0.9); border: 1px solid #2f3035; pointer-events: auto; z-index: 15; }
     .hb-slot { min-width: 48px; padding: 5px 6px; border-radius: 6px; background: #1a1b20; border: 1px solid #2f3035; color: #e3e2e8; font: 600 10px ui-monospace, monospace; cursor: pointer; text-align: center; }
     .hb-slot.active { background: #3d2d25; border-color: #e07a42; color: #ffb692; }
+    #touch-pad { display: none; position: fixed; left: 14px; right: 14px; bottom: 52px; justify-content: space-between; align-items: flex-end; pointer-events: none; z-index: 20; }
+    .touch-grid { display: grid; grid-template-columns: repeat(3, 44px); gap: 4px; pointer-events: auto; }
+    .touch-act { display: grid; grid-template-columns: repeat(2, 50px); gap: 8px; pointer-events: auto; }
+    .tbtn { height: 44px; border-radius: 8px; background: rgba(18,19,24,0.85); border: 1px solid #3f4149; color: #e3e2e8; font: 700 11px ui-monospace, monospace; touch-action: none; }
+    .tbtn.round { height: 50px; border-radius: 99px; border-color: #e07a42; color: #ffb692; }
+    .tbtn.jump { background: rgba(224,122,66,0.92); color: #1a0a00; }
   </style>
 </head>
 <body>
@@ -140,6 +146,18 @@ export function generateStandaloneIndexHtml(
     <div id="banner" class="hud-pos" style="left:50%;top:2.5%;"></div>
     <div id="score-panel" class="panel hud-pos" style="left:78%;top:2.5%;"><span id="score-label" style="font:600 11px ui-monospace,monospace;color:#76767d;margin-right:6px;">SCORE</span><span id="score-val" class="score-val">0</span></div>
     <div id="custom-hud"></div>
+    <div id="touch-pad">
+      <div class="touch-grid">
+        <div></div><button class="tbtn" data-key="KeyW" type="button">▲</button><div></div>
+        <button class="tbtn" data-key="KeyA" type="button">◀</button><button class="tbtn" data-key="KeyS" type="button">▼</button><button class="tbtn" data-key="KeyD" type="button">▶</button>
+      </div>
+      <div class="touch-act">
+        <button class="tbtn round" data-key="KeyE" type="button">ACT</button>
+        <button class="tbtn round" data-key="KeyK" type="button">BOLT</button>
+        <button class="tbtn round" data-key="KeyJ" type="button">ATK</button>
+        <button class="tbtn round jump" data-key="Space" type="button">JUMP</button>
+      </div>
+    </div>
     <div id="hotbar"></div>
     <div id="top-controls">
       <button id="btn-mute" class="btn" type="button">SFX: ON</button>
@@ -660,6 +678,37 @@ function bootGame(sourceProject) {
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('resize', onResize);
 
+  const touchPad = document.getElementById('touch-pad');
+  if (touchPad) {
+    if ('ontouchstart' in window || navigator.maxTouchPoints > 0) touchPad.style.display = 'flex';
+    touchPad.querySelectorAll('[data-key]').forEach((btn) => {
+      const code = btn.getAttribute('data-key');
+      const setK = (dn) => { if (dn) { if (!keysDown.has(code)) keysPressed.add(code); keysDown.add(code); } else keysDown.delete(code); };
+      btn.addEventListener('pointerdown', (ev) => { ev.preventDefault(); setK(true); });
+      btn.addEventListener('pointerup', () => setK(false));
+      btn.addEventListener('pointerleave', () => setK(false));
+      btn.addEventListener('pointercancel', () => setK(false));
+    });
+  }
+  const prevPadKeys = new Set();
+  const pollGamepad = () => {
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
+    const cur = new Set();
+    for (const p of navigator.getGamepads() || []) {
+      if (!p || !p.connected) continue;
+      const ax = p.axes[0] || 0, ay = p.axes[1] || 0;
+      const b = (i) => Boolean(p.buttons[i]?.pressed);
+      if (ax < -0.24 || b(14)) cur.add('KeyA');
+      if (ax > 0.24 || b(15)) cur.add('KeyD');
+      if (ay < -0.24 || b(12)) cur.add('KeyW');
+      if (ay > 0.24 || b(13)) cur.add('KeyS');
+      if (b(0)) cur.add('Space'); if (b(2)) cur.add('KeyJ'); if (b(1)) cur.add('KeyK'); if (b(3)) cur.add('KeyE'); if (b(9)) cur.add('Escape');
+    }
+    for (const k of prevPadKeys) if (!cur.has(k)) keysDown.delete(k);
+    for (const k of cur) { if (!prevPadKeys.has(k)) keysPressed.add(k); keysDown.add(k); }
+    prevPadKeys.clear(); for (const k of cur) prevPadKeys.add(k);
+  };
+
   const btnMute = document.getElementById('btn-mute');
   btnMute.onclick = () => { audio.settings.muted = !audio.settings.muted; btnMute.textContent = audio.settings.muted ? 'SFX: OFF' : 'SFX: ON'; };
   const applyDmg = (tgt, amount, kbX = 0) => {
@@ -710,6 +759,7 @@ function bootGame(sourceProject) {
     const now = performance.now();
     const dt = Math.min(0.05, (now - lastT) / 1000);
     lastT = now; clock += dt;
+    pollGamepad();
 
     if (gameStatus === 'title') {
       if (keysPressed.has('Enter') || keysPressed.has('Space')) { gameStatus = 'playing'; renderHud(); }

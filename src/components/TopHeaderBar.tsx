@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { getActiveScene } from '../engine/commandDispatcher';
+import { APP_RELEASE_LABEL, APP_VERSION } from '../engine/version';
 import {
   deserializeProject,
   downloadProjectFile,
@@ -130,6 +131,12 @@ export function TopHeaderBar({
           </div>
           <span className="font-headline font-bold tracking-wider text-xs text-[#e3e2e8] whitespace-nowrap">
             VOKSA <span className="text-[#e07a42]">ENGINE</span>
+          </span>
+          <span
+            title={APP_RELEASE_LABEL}
+            className="px-1.5 py-0.5 rounded bg-[#121318] border border-[#2f3035] font-mono text-[9px] text-[#5cd6ed]"
+          >
+            v{APP_VERSION}
           </span>
         </div>
 

@@ -1,7 +1,9 @@
 import {
   Box,
   Camera,
+  ClipboardPaste,
   Code2,
+  Copy,
   DoorOpen,
   Eye,
   Flame,
@@ -293,6 +295,8 @@ export function InspectorPanel() {
   const triggerBurstPreview = useEngineStore((s) => s.triggerBurstPreview);
   const showToast = useEngineStore((s) => s.showToast);
   const selectedEntityId = useEngineStore((s) => s.selectedEntityId);
+  const copiedComponent = useEngineStore((s) => s.copiedComponent);
+  const setCopiedComponent = useEngineStore((s) => s.setCopiedComponent);
   const [, setLivePollTick] = useState(0);
 
   // Live Play-Mode Inspector polling so real-time Position / HP / Animator values stay synced
@@ -3901,32 +3905,71 @@ export function InspectorPanel() {
                   {comp.type}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  executeCommands(
-                    [
-                      {
-                        type: 'REMOVE_COMPONENT',
-                        entityId: entity.id,
-                        componentId: comp.id,
-                      },
-                    ],
-                    `Removed ${comp.type} from "${entity.name}".`
-                  )
-                }
-                title="Remove Component"
-                className="p-0.5 rounded hover:bg-[#3d2022] text-[#76767d] hover:text-[#f87171] cursor-pointer"
-              >
-                <Trash2 className="w-3 h-3" />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCopiedComponent(comp);
+                    showToast(`Copied ${comp.type} component`);
+                  }}
+                  title="Copy Component Values"
+                  className="p-0.5 rounded hover:bg-[#292a2f] text-[#76767d] hover:text-[#5cd6ed] cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    executeCommands(
+                      [
+                        {
+                          type: 'REMOVE_COMPONENT',
+                          entityId: entity.id,
+                          componentId: comp.id,
+                        },
+                      ],
+                      `Removed ${comp.type} from "${entity.name}".`
+                    )
+                  }
+                  title="Remove Component"
+                  className="p-0.5 rounded hover:bg-[#3d2022] text-[#76767d] hover:text-[#f87171] cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
             </div>
             <div className="p-2.5">{renderComponentFields(comp)}</div>
           </div>
         ))}
 
-        {/* Add Component Picker */}
-        <div className="relative pt-1">
+        {/* Add / Paste Component Picker */}
+        <div className="relative pt-1 space-y-1.5">
+          {copiedComponent && (
+            <button
+              type="button"
+              onClick={() => {
+                const cloned = {
+                  ...(JSON.parse(JSON.stringify(copiedComponent)) as EntityComponent),
+                  id: generateId('cmp'),
+                };
+                executeCommands(
+                  [
+                    {
+                      type: 'ADD_COMPONENT',
+                      entityId: entity.id,
+                      component: cloned,
+                    },
+                  ],
+                  `Pasted ${cloned.type} onto "${entity.name}".`
+                );
+                showToast(`Pasted ${cloned.type}`);
+              }}
+              className="w-full h-7 rounded-md bg-[#004e5a]/50 hover:bg-[#004e5a] border border-[#5cd6ed]/60 text-[11px] font-medium text-[#5cd6ed] hover:text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <ClipboardPaste className="w-3.5 h-3.5" />
+              <span>Paste {copiedComponent.type} Component</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setPickerOpen((o) => !o)}

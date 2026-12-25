@@ -2,7 +2,7 @@ export const DEFAULT_PROTOCOL_VERSION = '2025-03-26';
 
 export const MCP_SERVER_INFO = {
   name: 'voksa-engine-mcp',
-  version: '0.2.0',
+  version: '0.13.0',
 };
 
 export interface JsonRpcRequest {

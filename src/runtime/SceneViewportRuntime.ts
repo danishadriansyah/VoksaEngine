@@ -25,6 +25,7 @@ import type {
   VoksaProject,
 } from '../types/project';
 import { AudioMixer, type RetroSfxName } from './AudioMixer';
+import { GamepadInputPoller } from './GamepadInput';
 import { GameplayRuntime, type RuntimeUiSnapshot } from './GameplayRuntime';
 import { GltfAssetLoader } from './GltfAssetLoader';
 import { ParallaxLayerInstance } from './ParallaxBackgroundHelper';
@@ -97,6 +98,7 @@ export class SceneViewportRuntime {
   private textureCache = new TextureCache();
   private gltfLoader = new GltfAssetLoader();
   private audioMixer = new AudioMixer();
+  private gamepadPoller = new GamepadInputPoller();
   private postProcessing: PostProcessingPipeline;
   private gameplayRuntime: GameplayRuntime;
   private entityRecords = new Map<string, EntityRuntimeRecord>();
@@ -778,6 +780,18 @@ export class SceneViewportRuntime {
     }
   }
 
+  setVirtualKey(code: string, down: boolean): void {
+    if (this.playState === 'stopped') return;
+    if (down) {
+      if (!this.inputState.keysDown.has(code)) {
+        this.inputState.keysPressedThisFrame.add(code);
+      }
+      this.inputState.keysDown.add(code);
+    } else {
+      this.inputState.keysDown.delete(code);
+    }
+  }
+
   setPlayState(state: PlayState): void {
     const prevState = this.playState;
     this.playState = state;
@@ -785,6 +799,7 @@ export class SceneViewportRuntime {
 
     if (isStopped) {
       this.audioMixer.stopAll();
+      this.gamepadPoller.reset();
       this.gameplayRuntime.reset();
       this.inputState.keysDown.clear();
       this.inputState.keysPressedThisFrame.clear();
@@ -1448,6 +1463,9 @@ export class SceneViewportRuntime {
       );
       rec.group.scale.set(...entity.transform.scale);
 
+      const shaderFx = entity.components.find(
+        (c): c is ShaderEffectComponent => c.type === 'ShaderEffect' && c.enabled
+      );
       for (const comp of entity.components) {
         if (comp.type === 'SpriteRenderer') {
           const sp = rec.sprites.get(comp.id);
@@ -1455,7 +1473,7 @@ export class SceneViewportRuntime {
             const asset = comp.assetId
               ? this.currentProject.assets[comp.assetId]
               : undefined;
-            sp.updateConfig(comp, asset, this.textureCache);
+            sp.updateConfig(comp, asset, this.textureCache, shaderFx);
           }
         } else if (comp.type === 'Light') {
           const lightEntry = rec.lights.get(comp.id);
@@ -1510,6 +1528,7 @@ export class SceneViewportRuntime {
     }
 
     if (runGameplay && this.currentProject) {
+      this.gamepadPoller.pollInto(this.inputState);
       this.gameplayRuntime.step(this.currentProject, this.inputState, simDt);
       this.inputState.keysPressedThisFrame.clear();
       this.syncLiveRuntimeMutations();

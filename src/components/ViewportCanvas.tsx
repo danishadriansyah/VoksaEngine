@@ -49,8 +49,10 @@ export function ViewportCanvas() {
   const hudPreviewInEditor = useEngineStore((s) => s.hudPreviewInEditor);
   const hudEditMode = useEngineStore((s) => s.hudEditMode);
   const debugColliders = useEngineStore((s) => s.debugColliders);
+  const showTouchControls = useEngineStore((s) => s.showTouchControls);
   const toggleHudEditMode = useEngineStore((s) => s.toggleHudEditMode);
   const toggleDebugColliders = useEngineStore((s) => s.toggleDebugColliders);
+  const toggleTouchControls = useEngineStore((s) => s.toggleTouchControls);
   const stepSignal = useEngineStore((s) => s.stepSignal);
   const focusSignal = useEngineStore((s) => s.focusSignal);
   const resetCameraSignal = useEngineStore((s) => s.resetCameraSignal);
@@ -331,6 +333,8 @@ export function ViewportCanvas() {
         onTogglePause={() => runtimeRef.current?.togglePause()}
         onSelectHotbar={(idx) => runtimeRef.current?.selectHotbarSlot(idx)}
         onUseHotbar={(idx) => runtimeRef.current?.useHotbarSlot(idx)}
+        showTouchControls={showTouchControls}
+        onVirtualKey={(code, down) => runtimeRef.current?.setVirtualKey(code, down)}
       />
 
       {/* Top-Left Floating Gizmo & Grid Toolbar */}
@@ -446,6 +450,19 @@ export function ViewportCanvas() {
 
       {/* Top-Right Telemetry & Mode Pill */}
       <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 pointer-events-auto z-20">
+        <button
+          type="button"
+          onClick={toggleTouchControls}
+          title="Toggle On-Screen Mobile Touch Controls during Play Mode"
+          className={`px-2 py-1 rounded-md border font-mono text-[10px] font-semibold transition-colors cursor-pointer ${
+            showTouchControls
+              ? 'bg-[#3d2d25]/95 border-[#e07a42] text-[#ffb692]'
+              : 'bg-[#121318]/90 border-[#2f3035] text-[#76767d] hover:text-[#e3e2e8]'
+          }`}
+        >
+          Touch {showTouchControls ? 'ON' : 'OFF'}
+        </button>
+
         <button
           type="button"
           onClick={toggleDebugColliders}

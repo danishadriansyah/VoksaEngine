@@ -39,6 +39,8 @@ interface HudCanvasOverlayProps {
   onTogglePause?: () => void;
   onSelectHotbar?: (index: number) => void;
   onUseHotbar?: (index: number) => void;
+  showTouchControls?: boolean;
+  onVirtualKey?: (code: string, down: boolean) => void;
 }
 
 function renderItemIcon(icon: InventorySlot['icon']) {
@@ -84,6 +86,8 @@ export function HudCanvasOverlay({
   onTogglePause,
   onSelectHotbar,
   onUseHotbar,
+  showTouchControls = false,
+  onVirtualKey,
 }: HudCanvasOverlayProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const hud = playActive && runtimeUi ? runtimeUi.hud : editorHud;
@@ -375,6 +379,105 @@ export function HudCanvasOverlay({
           )}
         </div>
       )}
+
+      {/* Mobile / Virtual Touch Controls Overlay */}
+      {playActive &&
+        showTouchControls &&
+        onVirtualKey &&
+        !activeDialogue &&
+        gameStatus === 'playing' && (
+          <div className="absolute inset-x-4 bottom-16 z-25 flex items-end justify-between pointer-events-none select-none">
+            {/* Left Virtual D-Pad */}
+            <div className="grid grid-cols-3 gap-1 pointer-events-auto">
+              <div />
+              <button
+                type="button"
+                onPointerDown={() => onVirtualKey('KeyW', true)}
+                onPointerUp={() => onVirtualKey('KeyW', false)}
+                onPointerLeave={() => onVirtualKey('KeyW', false)}
+                onPointerCancel={() => onVirtualKey('KeyW', false)}
+                className="w-11 h-11 rounded-lg bg-[#121318]/85 active:bg-[#e07a42] border border-[#3f4149] text-[#e3e2e8] active:text-[#1a0a00] font-mono text-xs font-bold touch-none"
+              >
+                ▲
+              </button>
+              <div />
+              <button
+                type="button"
+                onPointerDown={() => onVirtualKey('KeyA', true)}
+                onPointerUp={() => onVirtualKey('KeyA', false)}
+                onPointerLeave={() => onVirtualKey('KeyA', false)}
+                onPointerCancel={() => onVirtualKey('KeyA', false)}
+                className="w-11 h-11 rounded-lg bg-[#121318]/85 active:bg-[#e07a42] border border-[#3f4149] text-[#e3e2e8] active:text-[#1a0a00] font-mono text-xs font-bold touch-none"
+              >
+                ◀
+              </button>
+              <button
+                type="button"
+                onPointerDown={() => onVirtualKey('KeyS', true)}
+                onPointerUp={() => onVirtualKey('KeyS', false)}
+                onPointerLeave={() => onVirtualKey('KeyS', false)}
+                onPointerCancel={() => onVirtualKey('KeyS', false)}
+                className="w-11 h-11 rounded-lg bg-[#121318]/85 active:bg-[#e07a42] border border-[#3f4149] text-[#e3e2e8] active:text-[#1a0a00] font-mono text-xs font-bold touch-none"
+              >
+                ▼
+              </button>
+              <button
+                type="button"
+                onPointerDown={() => onVirtualKey('KeyD', true)}
+                onPointerUp={() => onVirtualKey('KeyD', false)}
+                onPointerLeave={() => onVirtualKey('KeyD', false)}
+                onPointerCancel={() => onVirtualKey('KeyD', false)}
+                className="w-11 h-11 rounded-lg bg-[#121318]/85 active:bg-[#e07a42] border border-[#3f4149] text-[#e3e2e8] active:text-[#1a0a00] font-mono text-xs font-bold touch-none"
+              >
+                ▶
+              </button>
+            </div>
+
+            {/* Right Action Cluster */}
+            <div className="grid grid-cols-2 gap-2 pointer-events-auto">
+              <button
+                type="button"
+                onPointerDown={() => onVirtualKey('KeyE', true)}
+                onPointerUp={() => onVirtualKey('KeyE', false)}
+                onPointerLeave={() => onVirtualKey('KeyE', false)}
+                onPointerCancel={() => onVirtualKey('KeyE', false)}
+                className="w-12 h-12 rounded-full bg-[#004e5a]/90 active:bg-[#5cd6ed] border border-[#5cd6ed] text-white active:text-[#1a0a00] font-mono text-[10px] font-bold touch-none"
+              >
+                ACT
+              </button>
+              <button
+                type="button"
+                onPointerDown={() => onVirtualKey('KeyK', true)}
+                onPointerUp={() => onVirtualKey('KeyK', false)}
+                onPointerLeave={() => onVirtualKey('KeyK', false)}
+                onPointerCancel={() => onVirtualKey('KeyK', false)}
+                className="w-12 h-12 rounded-full bg-[#1e1f24]/90 active:bg-[#ffb692] border border-[#e07a42] text-[#ffb692] active:text-[#1a0a00] font-mono text-[10px] font-bold touch-none"
+              >
+                BOLT
+              </button>
+              <button
+                type="button"
+                onPointerDown={() => onVirtualKey('KeyJ', true)}
+                onPointerUp={() => onVirtualKey('KeyJ', false)}
+                onPointerLeave={() => onVirtualKey('KeyJ', false)}
+                onPointerCancel={() => onVirtualKey('KeyJ', false)}
+                className="w-12 h-12 rounded-full bg-[#3d2d25]/90 active:bg-[#e07a42] border border-[#ffb692] text-[#ffb692] active:text-[#1a0a00] font-mono text-[10px] font-bold touch-none"
+              >
+                ATK
+              </button>
+              <button
+                type="button"
+                onPointerDown={() => onVirtualKey('Space', true)}
+                onPointerUp={() => onVirtualKey('Space', false)}
+                onPointerLeave={() => onVirtualKey('Space', false)}
+                onPointerCancel={() => onVirtualKey('Space', false)}
+                className="w-12 h-12 rounded-full bg-[#e07a42]/90 active:bg-[#ffb692] border border-[#ffb692] text-[#1a0a00] font-mono text-[10px] font-bold touch-none"
+              >
+                JUMP
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* Interactive Inventory Hotbar (Keys 1-5 select, Q/U or click to use) */}
       {showHud &&
