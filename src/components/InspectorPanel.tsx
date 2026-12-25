@@ -78,6 +78,8 @@ const ADDABLE_COMPONENTS: Array<{
   { type: 'RigidBody', label: 'RigidBody Physics', phase: 'P2' },
   { type: 'ParticleEmitter', label: 'Particle VFX Emitter (Embers/Dust/Boom)', phase: 'P3' },
   { type: 'DialogueTrigger', label: 'Dialogue NPC Trigger', phase: 'P3' },
+  { type: 'AnimationPlayer', label: 'AnimationPlayer (Keyframe Timeline)', phase: 'P9' },
+  { type: 'Animator', label: 'Animator (Visual State Machine)', phase: 'P9' },
   { type: 'EventGraph', label: 'Visual Events (Trigger -> Action)', phase: 'P2' },
   { type: 'Script', label: 'TypeScript / JS Script', phase: 'P2' },
   { type: 'AudioSource', label: 'Audio Source (SFX / BGM)', phase: 'P3' },
@@ -263,6 +265,10 @@ function componentIcon(type: ComponentType) {
       return <DoorOpen className="w-3.5 h-3.5 text-[#5cd6ed]" />;
     case 'EventGraph':
       return <Workflow className="w-3.5 h-3.5 text-[#5cd6ed]" />;
+    case 'AnimationPlayer':
+      return <Sparkles className="w-3.5 h-3.5 text-[#e07a42]" />;
+    case 'Animator':
+      return <Workflow className="w-3.5 h-3.5 text-[#ffb692]" />;
     case 'ParticleEmitter':
       return <Flame className="w-3.5 h-3.5 text-[#ffb692]" />;
     case 'DialogueTrigger':
@@ -2666,6 +2672,261 @@ export function InspectorPanel() {
           </div>
         );
 
+      case 'AnimationPlayer': {
+        return (
+          <div className="space-y-2 text-xs">
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#b4b3bc]">Active Clip</span>
+              <select
+                value={comp.activeClipId ?? comp.clips[0]?.id ?? ''}
+                onChange={(e) =>
+                  patchComponent(comp.id, { activeClipId: e.target.value })
+                }
+                className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+              >
+                {comp.clips.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.duration}s · {c.tracks.length} tracks)
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-2 items-center">
+              <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={comp.playOnStart}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { playOnStart: e.target.checked })
+                  }
+                  className="accent-[#e07a42]"
+                />
+                <span>Play On Start</span>
+              </label>
+              <label className="flex items-center gap-1 text-[11px] text-[#b4b3bc]">
+                <span>Speed</span>
+                <input
+                  type="number"
+                  step={0.1}
+                  min={0.1}
+                  value={comp.speed}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      speed: Math.max(0.1, parseFloat(e.target.value) || 1),
+                    })
+                  }
+                  className="w-16 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-0.5 font-mono text-xs"
+                />
+              </label>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBottomTab('timeline')}
+              className="w-full py-1.5 rounded bg-[#3d2d25] hover:bg-[#e07a42] text-[#ffb692] hover:text-[#1a0a00] border border-[#e07a42]/60 text-[11px] font-semibold cursor-pointer"
+            >
+              Open Keyframe Timeline Editor
+            </button>
+          </div>
+        );
+      }
+
+      case 'Animator': {
+        const states = comp.states ?? [];
+        const params = comp.parameters ?? [];
+        const transitions = comp.transitions ?? [];
+        return (
+          <div className="space-y-2.5 text-xs">
+            {/* Visual State Machine Node Graph */}
+            <div className="relative h-32 rounded border border-[#2f3035] bg-[#0d0e13] overflow-hidden">
+              <svg className="absolute inset-0 w-full h-full pointer-events-none">
+                {transitions.map((tr) => {
+                  const from = states.find((s) => s.id === tr.fromStateId);
+                  const to = states.find((s) => s.id === tr.toStateId);
+                  if (!from || !to) return null;
+                  return (
+                    <line
+                      key={tr.id}
+                      x1={`${from.x}%`}
+                      y1={`${from.y}%`}
+                      x2={`${to.x}%`}
+                      y2={`${to.y}%`}
+                      stroke="#5cd6ed"
+                      strokeOpacity="0.45"
+                      strokeWidth="1.5"
+                    />
+                  );
+                })}
+              </svg>
+              {states.map((st) => {
+                const isDef = st.id === comp.defaultStateId;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() =>
+                      patchComponent(comp.id, { defaultStateId: st.id })
+                    }
+                    title="Click to set as Default State"
+                    style={{ left: `${st.x}%`, top: `${st.y}%` }}
+                    className={`absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded border font-mono text-[10px] cursor-pointer ${
+                      isDef
+                        ? 'bg-[#e07a42] text-[#1a0a00] border-[#ffb692] font-bold shadow'
+                        : 'bg-[#1e1f24] text-[#e3e2e8] border-[#3f4149] hover:border-[#5cd6ed]'
+                    }`}
+                  >
+                    {st.name}
+                  </button>
+                );
+              })}
+            </div>
+
+            <label className="flex items-center gap-1.5 text-[11px] text-[#5cd6ed] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={comp.autoBindController !== false}
+                onChange={(e) =>
+                  patchComponent(comp.id, { autoBindController: e.target.checked })
+                }
+                className="accent-[#5cd6ed]"
+              />
+              <span>Auto-Bind Controller (speed, grounded, attacking)</span>
+            </label>
+
+            {/* States */}
+            <div className="space-y-1 border-t border-[#2f3035] pt-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] uppercase tracking-wider text-[#76767d]">
+                  States ({states.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = generateId('st');
+                    patchComponent(comp.id, {
+                      states: [
+                        ...states,
+                        {
+                          id,
+                          name: `State${states.length + 1}`,
+                          spriteTag: 'idle',
+                          x: 20 + ((states.length * 22) % 65),
+                          y: 25 + ((states.length * 19) % 55),
+                        },
+                      ],
+                    });
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-[#292a2f] text-[10px] text-[#5cd6ed] cursor-pointer"
+                >
+                  + State
+                </button>
+              </div>
+              {states.map((st) => (
+                <div key={st.id} className="grid grid-cols-12 gap-1 items-center">
+                  <input
+                    value={st.name}
+                    onChange={(e) =>
+                      patchComponent(comp.id, {
+                        states: states.map((s) =>
+                          s.id === st.id ? { ...s, name: e.target.value } : s
+                        ),
+                      })
+                    }
+                    className="col-span-5 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-0.5 text-[10px]"
+                  />
+                  <input
+                    value={st.spriteTag}
+                    placeholder="tag"
+                    onChange={(e) =>
+                      patchComponent(comp.id, {
+                        states: states.map((s) =>
+                          s.id === st.id ? { ...s, spriteTag: e.target.value } : s
+                        ),
+                      })
+                    }
+                    className="col-span-5 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-0.5 font-mono text-[10px] text-[#ffb692]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchComponent(comp.id, {
+                        states: states.filter((s) => s.id !== st.id),
+                        transitions: transitions.filter(
+                          (t) => t.fromStateId !== st.id && t.toStateId !== st.id
+                        ),
+                      })
+                    }
+                    className="col-span-2 flex justify-center text-[#76767d] hover:text-[#f87171] cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* Transitions */}
+            <div className="space-y-1 border-t border-[#2f3035] pt-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] uppercase tracking-wider text-[#76767d]">
+                  Transitions ({transitions.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (states.length < 2) return;
+                    patchComponent(comp.id, {
+                      transitions: [
+                        ...transitions,
+                        {
+                          id: generateId('tr'),
+                          fromStateId: states[0].id,
+                          toStateId: states[1].id,
+                          paramName: params[0]?.name ?? 'speed',
+                          op: '>',
+                          targetValue: 0.1,
+                        },
+                      ],
+                    });
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-[#292a2f] text-[10px] text-[#5cd6ed] cursor-pointer"
+                >
+                  + Rule
+                </button>
+              </div>
+              {transitions.slice(0, 8).map((tr) => {
+                const fromName =
+                  states.find((s) => s.id === tr.fromStateId)?.name ?? '?';
+                const toName =
+                  states.find((s) => s.id === tr.toStateId)?.name ?? '?';
+                return (
+                  <div
+                    key={tr.id}
+                    className="flex items-center justify-between gap-1 px-1.5 py-1 rounded bg-[#121318] border border-[#2f3035] font-mono text-[9px]"
+                  >
+                    <span className="truncate text-[#e3e2e8]">
+                      {fromName} → {toName}{' '}
+                      <span className="text-[#5cd6ed]">
+                        ({tr.paramName} {tr.op} {String(tr.targetValue)})
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patchComponent(comp.id, {
+                          transitions: transitions.filter((x) => x.id !== tr.id),
+                        })
+                      }
+                      className="text-[#76767d] hover:text-[#f87171] cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }
+
       case 'EventGraph': {
         const updateRule = (ruleId: string, patch: Partial<VisualEventRule>) => {
           const nextRules = comp.rules.map((r) =>
@@ -2766,6 +3027,7 @@ export function InspectorPanel() {
                   >
                     <option value="LOG_MESSAGE">Log Message</option>
                     <option value="SET_ANIMATION_TAG">Set Anim Tag</option>
+                    <option value="PLAY_ANIMATION_CLIP">Play Anim Clip</option>
                     <option value="TELEPORT_ENTITY">Teleport (x,y,z)</option>
                     <option value="MOVE_ENTITY">Move Delta (x,y,z)</option>
                     <option value="TOGGLE_VISIBILITY">Toggle Visible</option>

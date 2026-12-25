@@ -16,6 +16,8 @@ export type ComponentType =
   | 'Projectile'
   | 'PortalTrigger'
   | 'EventGraph'
+  | 'AnimationPlayer'
+  | 'Animator'
   | 'ParticleEmitter'
   | 'DialogueTrigger'
   | 'AudioSource'
@@ -264,6 +266,7 @@ export type EventTriggerType =
 export type EventActionType =
   | 'LOG_MESSAGE'
   | 'SET_ANIMATION_TAG'
+  | 'PLAY_ANIMATION_CLIP'
   | 'TELEPORT_ENTITY'
   | 'MOVE_ENTITY'
   | 'TOGGLE_VISIBILITY'
@@ -297,6 +300,88 @@ export interface VisualEventRule {
 export interface EventGraphComponent extends BaseComponent {
   type: 'EventGraph';
   rules: VisualEventRule[];
+}
+
+export type KeyframeEasing = 'linear' | 'easeInOut' | 'easeOut' | 'step';
+
+export type AnimatableProperty =
+  | 'position.x'
+  | 'position.y'
+  | 'position.z'
+  | 'rotation.x'
+  | 'rotation.y'
+  | 'rotation.z'
+  | 'scale.x'
+  | 'scale.y'
+  | 'scale.z'
+  | 'sprite.opacity'
+  | 'light.intensity';
+
+export interface AnimationKeyframe {
+  id: string;
+  time: number;
+  value: number;
+  easing: KeyframeEasing;
+}
+
+export interface AnimationTrack {
+  id: string;
+  property: AnimatableProperty;
+  keyframes: AnimationKeyframe[];
+}
+
+export interface AnimationClip {
+  id: string;
+  name: string;
+  duration: number;
+  loop: boolean;
+  tracks: AnimationTrack[];
+}
+
+export interface AnimationPlayerComponent extends BaseComponent {
+  type: 'AnimationPlayer';
+  clips: AnimationClip[];
+  activeClipId: string | null;
+  playOnStart: boolean;
+  speed: number;
+}
+
+export type AnimatorParamType = 'float' | 'bool';
+export type AnimatorCompareOp = '>' | '<' | '==' | '!=';
+
+export interface AnimatorParameter {
+  name: string;
+  type: AnimatorParamType;
+  value: number | boolean;
+}
+
+export interface AnimatorState {
+  id: string;
+  name: string;
+  spriteTag: string;
+  clipId?: string;
+  /** Visual node position in Inspector state graph (0..100%) */
+  x: number;
+  y: number;
+}
+
+export interface AnimatorTransition {
+  id: string;
+  fromStateId: string;
+  toStateId: string;
+  paramName: string;
+  op: AnimatorCompareOp;
+  targetValue: number | boolean;
+}
+
+export interface AnimatorComponent extends BaseComponent {
+  type: 'Animator';
+  states: AnimatorState[];
+  defaultStateId: string;
+  parameters: AnimatorParameter[];
+  transitions: AnimatorTransition[];
+  /** Auto-syncs speed, grounded, attacking, velocityY from CharacterController */
+  autoBindController: boolean;
 }
 
 export type ParticlePreset = 'embers' | 'explosion' | 'dust' | 'arcane' | 'rain';
@@ -357,6 +442,8 @@ export type EntityComponent =
   | ProjectileComponent
   | PortalTriggerComponent
   | EventGraphComponent
+  | AnimationPlayerComponent
+  | AnimatorComponent
   | ParticleEmitterComponent
   | DialogueTriggerComponent
   | AudioSourceComponent

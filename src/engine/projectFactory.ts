@@ -545,6 +545,9 @@ export function createStarterProject(): VoksaProject {
         startColor: '#ffb692',
         endColor: '#e07a42',
       }),
+      createDefaultComponent('Animator', {
+        id: `${id}_animator`,
+      }),
     ],
   });
 
@@ -934,6 +937,39 @@ export function createStarterProject(): VoksaProject {
             locked: false,
             transform: createDefaultTransform({ position: [6.2, 2.5, 0] }),
             components: [
+              createDefaultComponent('AnimationPlayer', {
+                id: 'cmp_checkpoint_anim',
+                activeClipId: 'clip_cp_hover',
+                playOnStart: true,
+                speed: 1,
+                clips: [
+                  {
+                    id: 'clip_cp_hover',
+                    name: 'Crystal Hover',
+                    duration: 2.4,
+                    loop: true,
+                    tracks: [
+                      {
+                        id: 'trk_cp_y',
+                        property: 'position.y',
+                        keyframes: [
+                          { id: 'kf_cp_1', time: 0, value: 2.5, easing: 'easeInOut' },
+                          { id: 'kf_cp_2', time: 1.2, value: 2.85, easing: 'easeInOut' },
+                          { id: 'kf_cp_3', time: 2.4, value: 2.5, easing: 'easeInOut' },
+                        ],
+                      },
+                      {
+                        id: 'trk_cp_ry',
+                        property: 'rotation.y',
+                        keyframes: [
+                          { id: 'kf_cp_r1', time: 0, value: 0, easing: 'linear' },
+                          { id: 'kf_cp_r2', time: 2.4, value: 360, easing: 'linear' },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              }),
               createDefaultComponent('Collider', {
                 id: 'cmp_checkpoint_trig',
                 shape: 'box',

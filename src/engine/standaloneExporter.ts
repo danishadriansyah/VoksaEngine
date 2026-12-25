@@ -562,6 +562,7 @@ function bootGame(sourceProject) {
         }
         else if (r.action === 'SET_LIGHT_INTENSITY') { const l = tgt.components.find((c) => c.type === 'Light'); if (l) l.intensity = Number(r.actionValue) || l.intensity; }
         else if (r.action === 'SET_ANIMATION_TAG') { const sp = tgt.components.find((c) => c.type === 'SpriteRenderer'); if (sp) { sp.activeTag = r.actionValue || ''; sp.playing = true; } }
+        else if (r.action === 'PLAY_ANIMATION_CLIP') { const ap = tgt.components.find((c) => c.type === 'AnimationPlayer' && c.enabled); if (ap && ap.clips?.length) { const cl = ap.clips.find((x) => x.id === r.actionValue || x.name.toLowerCase() === (r.actionValue || '').toLowerCase()) || ap.clips[0]; const ss = getSim(tgt.id); ss.animClipId = cl.id; ss.animTime = 0; ss.animPlaying = true; } }
         else if (r.action === 'TELEPORT_ENTITY') { const pts = (r.actionValue || '').split(',').map(Number); if (pts.length >= 2 && pts.every(Number.isFinite)) tgt.transform.position = [pts[0], pts[1], pts[2] || 0]; }
         else if (r.action === 'MOVE_ENTITY') { const pts = (r.actionValue || '').split(',').map(Number); if (pts.length >= 2 && pts.every(Number.isFinite)) { tgt.transform.position[0] += pts[0]; tgt.transform.position[1] += pts[1]; tgt.transform.position[2] += pts[2] || 0; } }
         else if (r.action === 'START_DIALOGUE') startDialogue(r.actionValue);
@@ -856,6 +857,47 @@ function bootGame(sourceProject) {
         }
       }
 
+      // AnimationPlayer Keyframe Tracks
+      for (const ent of Object.values(sceneData.entities)) {
+        if (!ent.visible) continue;
+        const ap = ent.components.find((c) => c.type === 'AnimationPlayer' && c.enabled);
+        if (!ap || !Array.isArray(ap.clips) || ap.clips.length === 0) continue;
+        const ss = getSim(ent.id);
+        if (ss.animPlaying === undefined && ap.playOnStart) { ss.animPlaying = true; ss.animClipId = ap.activeClipId || ap.clips[0].id; ss.animTime = 0; }
+        if (!ss.animPlaying) continue;
+        const clip = ap.clips.find((c) => c.id === (ss.animClipId || ap.activeClipId)) || ap.clips[0];
+        if (!clip) continue;
+        const dur = Math.max(0.05, clip.duration || 1);
+        ss.animTime = (ss.animTime || 0) + dt * (ap.speed || 1);
+        if (ss.animTime >= dur) { if (clip.loop) ss.animTime %= dur; else { ss.animTime = dur; ss.animPlaying = false; } }
+        for (const tr of clip.tracks || []) {
+          const kfs = [...(tr.keyframes || [])].sort((a, b) => a.time - b.time);
+          if (!kfs.length) continue;
+          let val = kfs[0].value;
+          if (ss.animTime >= kfs[kfs.length - 1].time) val = kfs[kfs.length - 1].value;
+          else if (ss.animTime > kfs[0].time) {
+            for (let i = 0; i < kfs.length - 1; i++) {
+              if (ss.animTime >= kfs[i].time && ss.animTime <= kfs[i + 1].time) {
+                const t = (ss.animTime - kfs[i].time) / Math.max(0.00001, kfs[i + 1].time - kfs[i].time);
+                const e = kfs[i].easing === 'step' ? (t >= 1 ? 1 : 0) : kfs[i].easing === 'easeInOut' ? (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2) : kfs[i].easing === 'easeOut' ? 1 - (1 - t) * (1 - t) : t;
+                val = kfs[i].value + (kfs[i + 1].value - kfs[i].value) * e;
+                break;
+              }
+            }
+          }
+          if (tr.property === 'position.x') ent.transform.position[0] = val;
+          else if (tr.property === 'position.y') ent.transform.position[1] = val;
+          else if (tr.property === 'position.z') ent.transform.position[2] = val;
+          else if (tr.property === 'rotation.x') ent.transform.rotation[0] = val;
+          else if (tr.property === 'rotation.y') ent.transform.rotation[1] = val;
+          else if (tr.property === 'rotation.z') ent.transform.rotation[2] = val;
+          else if (tr.property === 'scale.x') ent.transform.scale[0] = Math.max(0.01, val);
+          else if (tr.property === 'scale.y') ent.transform.scale[1] = Math.max(0.01, val);
+          else if (tr.property === 'scale.z') ent.transform.scale[2] = Math.max(0.01, val);
+          else if (tr.property === 'light.intensity') { const l = ent.components.find((c) => c.type === 'Light'); if (l) l.intensity = Math.max(0, val); }
+        }
+      }
+
       // Camera Follow
       for (const ent of Object.values(sceneData.entities)) {
         const cam = ent.components.find((c) => c.type === 'Camera' && c.enabled && c.followTargetId);
@@ -882,6 +924,8 @@ function bootGame(sourceProject) {
       const rec = records.get(ent.id); if (!rec) continue;
       rec.group.visible = ent.visible;
       rec.group.position.set(...ent.transform.position);
+      rec.group.rotation.set(ent.transform.rotation[0] * DEG2RAD, ent.transform.rotation[1] * DEG2RAD, ent.transform.rotation[2] * DEG2RAD);
+      rec.group.scale.set(...ent.transform.scale);
       for (const l of rec.lights) {
         const base = l.comp.intensity;
         l.light.intensity = l.comp.flicker ? Math.max(0.1, base * (1 + Math.sin(clock * (l.comp.flickerSpeed || 6)) * (l.comp.flickerAmount || 0.25))) : base;

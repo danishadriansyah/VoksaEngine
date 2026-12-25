@@ -27,6 +27,8 @@ export interface ScriptRuntimeContext {
   sfx: (name: RetroSfxName) => void;
   burst: (entityId?: string, preset?: ParticlePreset) => void;
   startDialogue: (dialogueAssetId: string) => void;
+  playClip: (clipNameOrId: string) => void;
+  setAnimParam: (paramName: string, value: number | boolean) => void;
   spawnPrefab: (prefabId: string, position?: Vec3) => EntityNode | null;
   damage: (entityId: string, amount: number) => void;
   loadScene: (sceneId: string, spawnPos?: Vec3) => void;

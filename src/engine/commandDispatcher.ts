@@ -357,6 +357,77 @@ export function createDefaultComponent(
         ],
         ...overrides,
       } as EntityComponent;
+    case 'AnimationPlayer': {
+      const clipId = generateId('clip');
+      return {
+        ...base,
+        type: 'AnimationPlayer',
+        activeClipId: clipId,
+        playOnStart: true,
+        speed: 1,
+        clips: [
+          {
+            id: clipId,
+            name: 'Float & Spin',
+            duration: 2.0,
+            loop: true,
+            tracks: [
+              {
+                id: generateId('trk'),
+                property: 'position.y',
+                keyframes: [
+                  { id: generateId('kf'), time: 0, value: 0, easing: 'easeInOut' },
+                  { id: generateId('kf'), time: 1.0, value: 0.45, easing: 'easeInOut' },
+                  { id: generateId('kf'), time: 2.0, value: 0, easing: 'easeInOut' },
+                ],
+              },
+              {
+                id: generateId('trk'),
+                property: 'rotation.y',
+                keyframes: [
+                  { id: generateId('kf'), time: 0, value: 0, easing: 'linear' },
+                  { id: generateId('kf'), time: 2.0, value: 360, easing: 'linear' },
+                ],
+              },
+            ],
+          },
+        ],
+        ...overrides,
+      } as EntityComponent;
+    }
+    case 'Animator': {
+      const stIdle = 'st_idle';
+      const stWalk = 'st_walk';
+      const stJump = 'st_jump';
+      const stAttack = 'st_attack';
+      return {
+        ...base,
+        type: 'Animator',
+        defaultStateId: stIdle,
+        autoBindController: true,
+        parameters: [
+          { name: 'speed', type: 'float', value: 0 },
+          { name: 'grounded', type: 'bool', value: true },
+          { name: 'attacking', type: 'bool', value: false },
+        ],
+        states: [
+          { id: stIdle, name: 'Idle', spriteTag: 'idle', x: 14, y: 45 },
+          { id: stWalk, name: 'Walk', spriteTag: 'walk', x: 50, y: 18 },
+          { id: stJump, name: 'Jump', spriteTag: 'jump', x: 50, y: 74 },
+          { id: stAttack, name: 'Attack', spriteTag: 'attack', x: 84, y: 45 },
+        ],
+        transitions: [
+          { id: generateId('tr'), fromStateId: 'ANY', toStateId: stAttack, paramName: 'attacking', op: '==', targetValue: true },
+          { id: generateId('tr'), fromStateId: stAttack, toStateId: stIdle, paramName: 'attacking', op: '==', targetValue: false },
+          { id: generateId('tr'), fromStateId: stIdle, toStateId: stJump, paramName: 'grounded', op: '==', targetValue: false },
+          { id: generateId('tr'), fromStateId: stWalk, toStateId: stJump, paramName: 'grounded', op: '==', targetValue: false },
+          { id: generateId('tr'), fromStateId: stJump, toStateId: stIdle, paramName: 'grounded', op: '==', targetValue: true },
+          { id: generateId('tr'), fromStateId: stIdle, toStateId: stWalk, paramName: 'speed', op: '>', targetValue: 0.1 },
+          { id: generateId('tr'), fromStateId: stWalk, toStateId: stIdle, paramName: 'speed', op: '<', targetValue: 0.1 },
+        ],
+        ...overrides,
+      } as EntityComponent;
+    }
     case 'ParticleEmitter':
       return {
         ...base,

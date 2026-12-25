@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Eraser,
+  Film,
   FolderArchive,
   Grid3X3,
   Image as ImageIcon,
@@ -42,6 +43,7 @@ import {
 import { voksaLiveSync } from '../engine/voksaLiveSync';
 import { importAssetFiles } from '../engine/voksaPixelImporter';
 import { AudioMixer, type RetroSfxName } from '../runtime/AudioMixer';
+import { TimelineEditorDock } from './TimelineEditorDock';
 import { useConsoleStore } from '../store/useConsoleStore';
 import { useEngineStore } from '../store/useEngineStore';
 import type { TilemapComponent } from '../types/components';
@@ -234,6 +236,19 @@ export function BottomDock() {
           >
             <Grid3X3 className="w-3.5 h-3.5" />
             <span>Tilemap / GridMap</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setBottomTab('timeline')}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-t text-[11px] font-medium transition-colors cursor-pointer ${
+              bottomTab === 'timeline'
+                ? 'bg-[#1a1b20] text-[#ffb692] border-t-2 border-[#e07a42]'
+                : 'text-[#b4b3bc] hover:text-[#e3e2e8]'
+            }`}
+          >
+            <Film className="w-3.5 h-3.5" />
+            <span>Timeline</span>
           </button>
 
           <button
@@ -1046,6 +1061,8 @@ export function BottomDock() {
           )}
         </div>
       )}
+
+      {!dockCollapsed && bottomTab === 'timeline' && <TimelineEditorDock />}
 
       {!dockCollapsed && bottomTab === 'console' && (
         <div className="flex-1 overflow-y-auto p-2 font-mono text-[11px] space-y-1 bg-[#0d0e13]">

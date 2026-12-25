@@ -4,6 +4,8 @@ import {
   getActiveScene,
 } from '../engine/commandDispatcher';
 import type {
+  AnimationPlayerComponent,
+  AnimatorComponent,
   AudioSourceComponent,
   CameraComponent,
   CharacterControllerComponent,
@@ -32,6 +34,10 @@ import type {
   Vec3,
   VoksaProject,
 } from '../types/project';
+import {
+  applyAnimationClipAtTime,
+  resolveNextAnimatorState,
+} from './AnimationRuntime';
 import type { RetroSfxName } from './AudioMixer';
 import {
   aabbIntersects,
@@ -64,6 +70,10 @@ interface EntitySimState {
   platformWaypointIdx: number;
   platformDir: 1 | -1;
   platformPauseMs: number;
+  animClipId: string | null;
+  animTime: number;
+  animPlaying: boolean;
+  animatorStateId: string | null;
   projectileAge: number;
   facingDir: 'left' | 'right' | 'up' | 'down';
   activeTriggers: Set<string>;
@@ -575,6 +585,10 @@ export class GameplayRuntime {
         platformWaypointIdx: 1,
         platformDir: 1,
         platformPauseMs: 0,
+        animClipId: null,
+        animTime: 0,
+        animPlaying: false,
+        animatorStateId: null,
         projectileAge: 0,
         facingDir: 'right',
         activeTriggers: new Set<string>(),
@@ -661,6 +675,12 @@ export class GameplayRuntime {
       startDialogue: (dialogueAssetId) => {
         this.startDialogue(project, dialogueAssetId);
       },
+      playClip: (clipNameOrId) => {
+        this.playAnimationClip(entity, clipNameOrId);
+      },
+      setAnimParam: (paramName, value) => {
+        this.setAnimatorParameter(entity, paramName, value);
+      },
       spawnPrefab: (prefabId, pos) =>
         this.spawnPrefab(project, prefabId, pos ?? entity.transform.position),
       damage: (targetId, amount) => {
@@ -717,6 +737,10 @@ export class GameplayRuntime {
           ]);
           sprite.playing = true;
         }
+        break;
+      }
+      case 'PLAY_ANIMATION_CLIP': {
+        this.playAnimationClip(target, rule.actionValue);
         break;
       }
       case 'TELEPORT_ENTITY':
@@ -905,6 +929,26 @@ export class GameplayRuntime {
           const hud = this.ensureHud(project);
           hud.hpCurrent = hp.current;
           hud.hpMax = hp.max;
+        }
+        const animPlayer = entity.components.find(
+          (c): c is AnimationPlayerComponent =>
+            c.type === 'AnimationPlayer' && c.enabled
+        );
+        if (animPlayer && animPlayer.playOnStart && animPlayer.clips.length > 0) {
+          const startClip =
+            animPlayer.clips.find((cl) => cl.id === animPlayer.activeClipId) ??
+            animPlayer.clips[0];
+          const sim = this.getSimState(entity.id);
+          sim.animClipId = startClip.id;
+          sim.animTime = 0;
+          sim.animPlaying = true;
+        }
+        const animator = entity.components.find(
+          (c): c is AnimatorComponent => c.type === 'Animator' && c.enabled
+        );
+        if (animator && animator.states.length > 0) {
+          const sim = this.getSimState(entity.id);
+          sim.animatorStateId = animator.defaultStateId || animator.states[0].id;
         }
         this.fireEventRules(project, scene, entity, 'onStart');
         for (const comp of entity.components) {
@@ -1176,9 +1220,115 @@ export class GameplayRuntime {
       }
     }
 
+    // 4.5 AnimationPlayer Keyframe Timelines & Visual Animator State Machines
+    for (const entity of entities) {
+      if (!entity.visible) continue;
+      this.stepAnimationAndAnimator(project, entity, dt);
+    }
+
     // 5. Camera Follow & Bounds + HUD sync
     this.stepCameraFollow(scene, dt);
     this.emitUiIfChanged(project);
+  }
+
+  playAnimationClip(entity: EntityNode, clipNameOrId: string): boolean {
+    const player = entity.components.find(
+      (c): c is AnimationPlayerComponent =>
+        c.type === 'AnimationPlayer' && c.enabled
+    );
+    if (!player || player.clips.length === 0) return false;
+    const query = clipNameOrId.trim().toLowerCase();
+    const clip =
+      player.clips.find(
+        (c) => c.id === clipNameOrId.trim() || c.name.toLowerCase() === query
+      ) ?? player.clips[0];
+    if (!clip) return false;
+    const sim = this.getSimState(entity.id);
+    sim.animClipId = clip.id;
+    sim.animTime = 0;
+    sim.animPlaying = true;
+    applyAnimationClipAtTime(entity, clip, 0);
+    return true;
+  }
+
+  setAnimatorParameter(
+    entity: EntityNode,
+    paramName: string,
+    value: number | boolean
+  ): void {
+    const animator = entity.components.find(
+      (c): c is AnimatorComponent => c.type === 'Animator' && c.enabled
+    );
+    if (!animator) return;
+    const existing = animator.parameters.find((p) => p.name === paramName);
+    if (existing) {
+      existing.value = value;
+    } else {
+      animator.parameters.push({
+        name: paramName,
+        type: typeof value === 'boolean' ? 'bool' : 'float',
+        value,
+      });
+    }
+  }
+
+  private stepAnimationAndAnimator(
+    project: VoksaProject,
+    entity: EntityNode,
+    dt: number
+  ): void {
+    const sim = this.getSimState(entity.id);
+
+    const animator = entity.components.find(
+      (c): c is AnimatorComponent => c.type === 'Animator' && c.enabled
+    );
+    if (animator) {
+      if (animator.autoBindController) {
+        const horizSpeed = Math.hypot(sim.velocity[0], sim.velocity[2]);
+        this.setAnimatorParameter(entity, 'speed', Math.round(horizSpeed * 100) / 100);
+        this.setAnimatorParameter(entity, 'grounded', sim.grounded);
+        this.setAnimatorParameter(entity, 'attacking', sim.attackTimerMs > 0);
+      }
+      const nextState = resolveNextAnimatorState(animator, sim.animatorStateId);
+      if (nextState) {
+        const changedState = sim.animatorStateId !== nextState.id;
+        sim.animatorStateId = nextState.id;
+        const sprite = entity.components.find(
+          (c): c is SpriteRendererComponent => c.type === 'SpriteRenderer' && c.enabled
+        );
+        if (sprite && nextState.spriteTag) {
+          const picked = pickAvailableTag(project, sprite, [nextState.spriteTag]);
+          if (picked && sprite.activeTag !== picked) {
+            sprite.activeTag = picked;
+          }
+        }
+        if (changedState && nextState.clipId) {
+          this.playAnimationClip(entity, nextState.clipId);
+        }
+      }
+    }
+
+    const player = entity.components.find(
+      (c): c is AnimationPlayerComponent =>
+        c.type === 'AnimationPlayer' && c.enabled
+    );
+    if (player && sim.animPlaying && player.clips.length > 0) {
+      const clip =
+        player.clips.find((c) => c.id === (sim.animClipId ?? player.activeClipId)) ??
+        player.clips[0];
+      if (!clip) return;
+      const dur = Math.max(0.05, clip.duration || 1);
+      sim.animTime += dt * (player.speed || 1);
+      if (sim.animTime >= dur) {
+        if (clip.loop) {
+          sim.animTime = sim.animTime % dur;
+        } else {
+          sim.animTime = dur;
+          sim.animPlaying = false;
+        }
+      }
+      applyAnimationClipAtTime(entity, clip, sim.animTime);
+    }
   }
 
   private performMeleeHitCheck(
@@ -1642,6 +1792,9 @@ export class GameplayRuntime {
     else if (moveX < 0) sim.facingDir = 'left';
 
     // Auto-bind Voksa Pixel animation tags & flipX on SpriteRenderer
+    const hasAnimator = entity.components.some(
+      (c) => c.type === 'Animator' && c.enabled
+    );
     const sprite = entity.components.find(
       (c): c is SpriteRendererComponent => c.type === 'SpriteRenderer' && c.enabled
     );
@@ -1650,30 +1803,32 @@ export class GameplayRuntime {
         sprite.flipX = moveX < 0;
       }
 
-      let desiredTags: string[];
-      if (sim.attackTimerMs > 0) {
-        desiredTags = [ctrl.attackTag, ctrl.walkTag, ctrl.idleTag];
-      } else if (ctrl.mode !== 'topdown' && !sim.grounded) {
-        desiredTags = [ctrl.jumpTag, ctrl.walkTag, ctrl.idleTag];
-      } else if (ctrl.mode === 'topdown') {
-        const dirSuffix =
-          sim.facingDir === 'up'
-            ? 'up'
-            : sim.facingDir === 'down'
-              ? 'down'
-              : 'side';
-        desiredTags = moving
-          ? [`walk_${dirSuffix}`, ctrl.walkTag, ctrl.idleTag]
-          : [`idle_${dirSuffix}`, ctrl.idleTag, ctrl.walkTag];
-      } else {
-        desiredTags = moving
-          ? [ctrl.walkTag, ctrl.idleTag]
-          : [ctrl.idleTag, ctrl.walkTag];
-      }
+      if (!hasAnimator) {
+        let desiredTags: string[];
+        if (sim.attackTimerMs > 0) {
+          desiredTags = [ctrl.attackTag, ctrl.walkTag, ctrl.idleTag];
+        } else if (ctrl.mode !== 'topdown' && !sim.grounded) {
+          desiredTags = [ctrl.jumpTag, ctrl.walkTag, ctrl.idleTag];
+        } else if (ctrl.mode === 'topdown') {
+          const dirSuffix =
+            sim.facingDir === 'up'
+              ? 'up'
+              : sim.facingDir === 'down'
+                ? 'down'
+                : 'side';
+          desiredTags = moving
+            ? [`walk_${dirSuffix}`, ctrl.walkTag, ctrl.idleTag]
+            : [`idle_${dirSuffix}`, ctrl.idleTag, ctrl.walkTag];
+        } else {
+          desiredTags = moving
+            ? [ctrl.walkTag, ctrl.idleTag]
+            : [ctrl.idleTag, ctrl.walkTag];
+        }
 
-      const nextTag = pickAvailableTag(project, sprite, desiredTags);
-      if (nextTag && sprite.activeTag !== nextTag) {
-        sprite.activeTag = nextTag;
+        const nextTag = pickAvailableTag(project, sprite, desiredTags);
+        if (nextTag && sprite.activeTag !== nextTag) {
+          sprite.activeTag = nextTag;
+        }
       }
       sprite.playing = true;
     }

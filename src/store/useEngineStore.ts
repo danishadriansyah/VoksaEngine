@@ -16,7 +16,13 @@ import type { SceneCommand, SceneCommandResult } from '../types/commands';
 import type { CameraMode, GizmoMode, VoksaProject } from '../types/project';
 import { useConsoleStore } from './useConsoleStore';
 
-export type BottomDockTab = 'assets' | 'tilemap' | 'audio' | 'library' | 'console';
+export type BottomDockTab =
+  | 'assets'
+  | 'tilemap'
+  | 'timeline'
+  | 'audio'
+  | 'library'
+  | 'console';
 
 const MAX_UNDO_HISTORY = 80;
 let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
