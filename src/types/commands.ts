@@ -23,6 +23,7 @@ export type SceneCommand =
       entityId?: string;
       name: string;
       parentId?: string | null;
+      prefabId?: string | null;
       preset?: EntityPreset;
       transform?: Partial<Transform>;
       components?: EntityComponent[];
@@ -39,6 +40,7 @@ export type SceneCommand =
         name?: string;
         visible?: boolean;
         locked?: boolean;
+        prefabId?: string | null;
       };
     }
   | {
@@ -117,6 +119,12 @@ export type SceneCommand =
   | {
       type: 'UPDATE_HUD';
       patch: Partial<HudConfig>;
+    }
+  | {
+      type: 'SYNC_PREFAB_INSTANCES';
+      prefabId: string;
+      /** If provided, first copies this entity's components & scale back into the PrefabAsset template before syncing all linked instances */
+      sourceEntityId?: string;
     }
   | {
       type: 'UPDATE_PROJECT_SETTINGS';

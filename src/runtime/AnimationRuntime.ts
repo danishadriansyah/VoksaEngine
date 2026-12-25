@@ -7,6 +7,7 @@ import type {
   AnimatorState,
   KeyframeEasing,
   LightComponent,
+  ShaderEffectComponent,
   SpriteRendererComponent,
 } from '../types/components';
 import type { EntityNode } from '../types/project';
@@ -26,6 +27,7 @@ export const ANIMATABLE_PROPERTIES: Array<{
   { key: 'scale.z', label: 'Scale Z' },
   { key: 'sprite.opacity', label: 'Sprite Opacity' },
   { key: 'light.intensity', label: 'Light Intensity' },
+  { key: 'shader.intensity', label: 'Shader FX Intensity' },
 ];
 
 export function applyEasing(t: number, easing: KeyframeEasing): number {
@@ -109,6 +111,12 @@ export function readEntityProperty(
       );
       return l ? l.intensity : 1;
     }
+    case 'shader.intensity': {
+      const sh = entity.components.find(
+        (c): c is ShaderEffectComponent => c.type === 'ShaderEffect'
+      );
+      return sh ? sh.intensity : 0;
+    }
   }
 }
 
@@ -158,6 +166,13 @@ export function writeEntityProperty(
         (c): c is LightComponent => c.type === 'Light'
       );
       if (l) l.intensity = Math.max(0, value);
+      break;
+    }
+    case 'shader.intensity': {
+      const sh = entity.components.find(
+        (c): c is ShaderEffectComponent => c.type === 'ShaderEffect'
+      );
+      if (sh) sh.intensity = Math.max(0, Math.min(1, value));
       break;
     }
   }

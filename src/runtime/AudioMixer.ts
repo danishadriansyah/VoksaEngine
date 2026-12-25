@@ -1,4 +1,4 @@
-import type { AudioMixerSettings } from '../types/project';
+import type { AudioMixerSettings, Vec3 } from '../types/project';
 
 export type RetroSfxName =
   | 'jump'
@@ -8,9 +8,33 @@ export type RetroSfxName =
   | 'explosion'
   | 'dialogue';
 
+/**
+ * Computes 2D/3D spatial distance attenuation factor in [0..1].
+ * Full volume within refDistance, smooth falloff to 0 at maxDistance.
+ */
+export function computeSpatialAttenuation(
+  sourcePos: Vec3,
+  listenerPos: Vec3,
+  refDistance = 2.5,
+  maxDistance = 14
+): number {
+  const dist = Math.hypot(
+    sourcePos[0] - listenerPos[0],
+    sourcePos[1] - listenerPos[1],
+    sourcePos[2] - listenerPos[2]
+  );
+  if (dist <= refDistance) return 1;
+  if (dist >= maxDistance) return 0;
+  const span = Math.max(0.01, maxDistance - refDistance);
+  const t = 1 - (dist - refDistance) / span;
+  return Math.round(t * t * 10000) / 10000;
+}
+
 export class AudioMixer {
   private ctx: AudioContext | null = null;
   private activeElements = new Set<HTMLAudioElement>();
+  private currentBgm: HTMLAudioElement | null = null;
+  private fadeTimers = new Set<ReturnType<typeof setInterval>>();
   private settings: AudioMixerSettings = {
     masterVolume: 0.85,
     bgmVolume: 0.55,
@@ -54,17 +78,58 @@ export class AudioMixer {
 
   playClip(
     dataUrl: string,
-    options: { volume?: number; loop?: boolean; channel?: 'sfx' | 'bgm' } = {}
+    options: {
+      volume?: number;
+      loop?: boolean;
+      channel?: 'sfx' | 'bgm';
+      spatialAttenuation?: number;
+      crossfadeMs?: number;
+    } = {}
   ): void {
     if (typeof Audio === 'undefined') return;
     const channel = options.channel ?? 'sfx';
-    const baseVol = options.volume ?? 0.8;
+    const atten =
+      typeof options.spatialAttenuation === 'number'
+        ? Math.max(0, Math.min(1, options.spatialAttenuation))
+        : 1;
+    const baseVol = (options.volume ?? 0.8) * atten;
+    const targetVol = this.computeEffectiveVolume(baseVol, channel);
+    if (targetVol <= 0.001 && channel === 'sfx') return;
+
     const audio = new Audio(dataUrl);
     audio.dataset.baseVol = String(baseVol);
     audio.dataset.channel = channel;
     audio.loop = Boolean(options.loop);
-    audio.volume = this.computeEffectiveVolume(baseVol, channel);
 
+    const fadeMs = channel === 'bgm' ? Math.max(0, options.crossfadeMs ?? 0) : 0;
+    if (channel === 'bgm' && this.currentBgm && this.currentBgm !== audio) {
+      const prev = this.currentBgm;
+      if (fadeMs > 0) {
+        const startVol = prev.volume;
+        const steps = 12;
+        let step = 0;
+        const t = setInterval(() => {
+          step += 1;
+          prev.volume = Math.max(0, startVol * (1 - step / steps));
+          if (step >= steps) {
+            clearInterval(t);
+            this.fadeTimers.delete(t);
+            prev.pause();
+            this.activeElements.delete(prev);
+          }
+        }, Math.max(16, fadeMs / steps));
+        this.fadeTimers.add(t);
+      } else {
+        prev.pause();
+        this.activeElements.delete(prev);
+      }
+    }
+
+    if (channel === 'bgm') {
+      this.currentBgm = audio;
+    }
+
+    audio.volume = fadeMs > 0 ? 0.001 : targetVol;
     this.activeElements.add(audio);
     audio.addEventListener('ended', () => {
       if (!audio.loop) {
@@ -74,6 +139,20 @@ export class AudioMixer {
     void audio.play().catch(() => {
       this.activeElements.delete(audio);
     });
+
+    if (fadeMs > 0 && targetVol > 0.001) {
+      const steps = 12;
+      let step = 0;
+      const t = setInterval(() => {
+        step += 1;
+        audio.volume = Math.min(targetVol, targetVol * (step / steps));
+        if (step >= steps) {
+          clearInterval(t);
+          this.fadeTimers.delete(t);
+        }
+      }, Math.max(16, fadeMs / steps));
+      this.fadeTimers.add(t);
+    }
   }
 
   playRetroSfx(kind: RetroSfxName): void {
@@ -155,11 +234,14 @@ export class AudioMixer {
   }
 
   stopAll(): void {
+    for (const t of this.fadeTimers) clearInterval(t);
+    this.fadeTimers.clear();
     for (const el of this.activeElements) {
       el.pause();
       el.currentTime = 0;
     }
     this.activeElements.clear();
+    this.currentBgm = null;
   }
 
   dispose(): void {

@@ -18,6 +18,7 @@ export type ComponentType =
   | 'EventGraph'
   | 'AnimationPlayer'
   | 'Animator'
+  | 'ShaderEffect'
   | 'ParticleEmitter'
   | 'DialogueTrigger'
   | 'AudioSource'
@@ -322,7 +323,8 @@ export type AnimatableProperty =
   | 'scale.y'
   | 'scale.z'
   | 'sprite.opacity'
-  | 'light.intensity';
+  | 'light.intensity'
+  | 'shader.intensity';
 
 export interface AnimationKeyframe {
   id: string;
@@ -418,6 +420,23 @@ export interface DialogueTriggerComponent extends BaseComponent {
   promptText: string;
 }
 
+export type ShaderFxPreset =
+  | 'none'
+  | 'outline'
+  | 'dissolve'
+  | 'water_sway'
+  | 'hit_flash'
+  | 'hologram';
+
+export interface ShaderEffectComponent extends BaseComponent {
+  type: 'ShaderEffect';
+  preset: ShaderFxPreset;
+  color: string;
+  intensity: number;
+  speed: number;
+  thickness: number;
+}
+
 export interface AudioSourceComponent extends BaseComponent {
   type: 'AudioSource';
   assetId: string | null;
@@ -425,6 +444,12 @@ export interface AudioSourceComponent extends BaseComponent {
   volume: number;
   loop: boolean;
   playOnStart: boolean;
+  /** Phase 11: 2D/3D spatial distance attenuation relative to player/camera */
+  spatial?: boolean;
+  refDistance?: number;
+  maxDistance?: number;
+  /** Smoothly crossfade BGM when triggered */
+  crossfadeMs?: number;
 }
 
 export interface ScriptComponent extends BaseComponent {
@@ -451,6 +476,7 @@ export type EntityComponent =
   | EventGraphComponent
   | AnimationPlayerComponent
   | AnimatorComponent
+  | ShaderEffectComponent
   | ParticleEmitterComponent
   | DialogueTriggerComponent
   | AudioSourceComponent

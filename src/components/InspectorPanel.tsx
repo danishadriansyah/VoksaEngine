@@ -80,6 +80,7 @@ const ADDABLE_COMPONENTS: Array<{
   { type: 'DialogueTrigger', label: 'Dialogue NPC Trigger', phase: 'P3' },
   { type: 'AnimationPlayer', label: 'AnimationPlayer (Keyframe Timeline)', phase: 'P9' },
   { type: 'Animator', label: 'Animator (Visual State Machine)', phase: 'P9' },
+  { type: 'ShaderEffect', label: 'Shader FX (Outline/Dissolve/Water/Holo)', phase: 'P11' },
   { type: 'EventGraph', label: 'Visual Events (Trigger -> Action)', phase: 'P2' },
   { type: 'Script', label: 'TypeScript / JS Script', phase: 'P2' },
   { type: 'AudioSource', label: 'Audio Source (SFX / BGM)', phase: 'P3' },
@@ -269,6 +270,8 @@ function componentIcon(type: ComponentType) {
       return <Sparkles className="w-3.5 h-3.5 text-[#e07a42]" />;
     case 'Animator':
       return <Workflow className="w-3.5 h-3.5 text-[#ffb692]" />;
+    case 'ShaderEffect':
+      return <Sparkles className="w-3.5 h-3.5 text-[#c084fc]" />;
     case 'ParticleEmitter':
       return <Flame className="w-3.5 h-3.5 text-[#ffb692]" />;
     case 'DialogueTrigger':
@@ -282,6 +285,7 @@ function componentIcon(type: ComponentType) {
 
 export function InspectorPanel() {
   const project = useEngineStore((s) => s.runtimeProject ?? s.project);
+  const playState = useEngineStore((s) => s.playState);
   const setBottomTab = useEngineStore((s) => s.setBottomTab);
   const setTileBrush = useEngineStore((s) => s.setTileBrush);
   const selectEntity = useEngineStore((s) => s.selectEntity);
@@ -289,6 +293,14 @@ export function InspectorPanel() {
   const triggerBurstPreview = useEngineStore((s) => s.triggerBurstPreview);
   const showToast = useEngineStore((s) => s.showToast);
   const selectedEntityId = useEngineStore((s) => s.selectedEntityId);
+  const [, setLivePollTick] = useState(0);
+
+  // Live Play-Mode Inspector polling so real-time Position / HP / Animator values stay synced
+  useEffect(() => {
+    if (playState === 'stopped') return;
+    const id = setInterval(() => setLivePollTick((t) => t + 1), 160);
+    return () => clearInterval(id);
+  }, [playState]);
   const selectedAssetId = useEngineStore((s) => s.selectedAssetId);
   const hudPreviewInEditor = useEngineStore((s) => s.hudPreviewInEditor);
   const hudEditMode = useEngineStore((s) => s.hudEditMode);
@@ -3400,6 +3412,90 @@ export function InspectorPanel() {
         );
       }
 
+      case 'ShaderEffect':
+        return (
+          <div className="space-y-2 text-xs">
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#b4b3bc]">Shader FX Preset</span>
+              <select
+                value={comp.preset}
+                onChange={(e) =>
+                  patchComponent(comp.id, { preset: e.target.value })
+                }
+                className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+              >
+                <option value="none">None (Standard Lit)</option>
+                <option value="outline">Pixel Outline Border</option>
+                <option value="dissolve">Pixel Dissolve (Burn Edge)</option>
+                <option value="water_sway">Water / Foliage Wave Sway</option>
+                <option value="hit_flash">Solid Hit Flash Overlay</option>
+                <option value="hologram">Hologram Scanlines</option>
+              </select>
+            </label>
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] text-[#b4b3bc]">FX Color</span>
+              <input
+                type="color"
+                value={comp.color}
+                onChange={(e) => patchComponent(comp.id, { color: e.target.value })}
+                className="w-7 h-5 bg-transparent cursor-pointer"
+              />
+            </div>
+            <label className="block space-y-1">
+              <div className="flex justify-between text-[10px] text-[#b4b3bc]">
+                <span>Intensity / Progress</span>
+                <span className="font-mono text-[#c084fc]">
+                  {comp.intensity.toFixed(2)}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.02}
+                value={comp.intensity}
+                onChange={(e) =>
+                  patchComponent(comp.id, {
+                    intensity: parseFloat(e.target.value) || 0,
+                  })
+                }
+                className="w-full accent-[#c084fc]"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Speed</span>
+                <input
+                  type="number"
+                  step={0.25}
+                  value={comp.speed}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      speed: parseFloat(e.target.value) || 1,
+                    })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Thickness</span>
+                <input
+                  type="number"
+                  step={0.5}
+                  min={0.5}
+                  value={comp.thickness}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      thickness: Math.max(0.5, parseFloat(e.target.value) || 1),
+                    })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+            </div>
+          </div>
+        );
+
       case 'AudioSource': {
         const audioAssets = assetList.filter((a) => a.kind === 'audio');
         return (
@@ -3468,6 +3564,56 @@ export function InspectorPanel() {
                 <span>Play On Start</span>
               </label>
             </div>
+
+            <div className="space-y-1.5 border-t border-[#2f3035] pt-2 text-[11px]">
+              <label className="flex items-center gap-1.5 text-[#5cd6ed] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(comp.spatial)}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { spatial: e.target.checked })
+                  }
+                  className="accent-[#5cd6ed]"
+                />
+                <span>2D/3D Spatial Distance Attenuation</span>
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {comp.spatial && (
+                  <label className="space-y-0.5">
+                    <span className="text-[10px] text-[#76767d]">Max Dist</span>
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={comp.maxDistance ?? 14}
+                      onChange={(e) =>
+                        patchComponent(comp.id, {
+                          maxDistance: Math.max(1, parseFloat(e.target.value) || 14),
+                        })
+                      }
+                      className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                    />
+                  </label>
+                )}
+                {comp.channel === 'bgm' && (
+                  <label className="space-y-0.5">
+                    <span className="text-[10px] text-[#76767d]">Crossfade ms</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={100}
+                      value={comp.crossfadeMs ?? 600}
+                      onChange={(e) =>
+                        patchComponent(comp.id, {
+                          crossfadeMs: Math.max(0, parseInt(e.target.value, 10) || 0),
+                        })
+                      }
+                      className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                    />
+                  </label>
+                )}
+              </div>
+            </div>
           </div>
         );
       }
@@ -3519,6 +3665,61 @@ export function InspectorPanel() {
 
       {/* Scrollable Component Stack */}
       <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
+        {/* Live Play-Mode Inspector Indicator */}
+        {playState !== 'stopped' && (
+          <div className="rounded-md bg-[#3d2d25]/90 border border-[#e07a42] px-2.5 py-1.5 text-[10px] font-mono text-[#ffb692]">
+            ● LIVE PLAY INSPECTOR — Values stream live; edits revert cleanly on Stop.
+          </div>
+        )}
+
+        {/* Linked Prefab Instance Sync Bar */}
+        {entity.prefabId && project.assets[entity.prefabId]?.kind === 'prefab' && (
+          <div className="rounded-md bg-[#004e5a]/30 border border-[#5cd6ed]/60 p-2 space-y-1.5">
+            <div className="flex items-center justify-between text-[10px] font-mono text-[#5cd6ed]">
+              <span className="truncate font-semibold">
+                Prefab: {project.assets[entity.prefabId].name}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  executeCommands(
+                    [
+                      {
+                        type: 'UPDATE_ENTITY',
+                        entityId: entity.id,
+                        patch: { prefabId: null },
+                      },
+                    ],
+                    `Unlinked "${entity.name}" from prefab.`
+                  )
+                }
+                className="text-[#b4b3bc] hover:text-[#f87171] cursor-pointer"
+              >
+                Unlink
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                executeCommands(
+                  [
+                    {
+                      type: 'SYNC_PREFAB_INSTANCES',
+                      prefabId: entity.prefabId!,
+                      sourceEntityId: entity.id,
+                    },
+                  ],
+                  `Applied "${entity.name}" changes to Prefab & synced all linked instances.`
+                );
+                showToast('Synced all Prefab instances!');
+              }}
+              className="w-full py-1 rounded bg-[#004e5a] hover:bg-[#5cd6ed] text-white hover:text-[#1a0a00] font-semibold text-[10px] cursor-pointer"
+            >
+              Apply Overrides & Sync All Instances
+            </button>
+          </div>
+        )}
+
         {/* 1-Click Helper for Static Sprites */}
         {entity.components.some((c) => c.type === 'SpriteRenderer') &&
           !entity.components.some((c) => c.type === 'CharacterController') && (

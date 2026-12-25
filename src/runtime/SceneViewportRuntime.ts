@@ -11,6 +11,7 @@ import type {
   ParallaxLayerComponent,
   ParticleEmitterComponent,
   ParticlePreset,
+  ShaderEffectComponent,
   SpriteRendererComponent,
   TilemapComponent,
 } from '../types/components';
@@ -106,6 +107,7 @@ export class SceneViewportRuntime {
   private cameraMode: CameraMode = '2.5D';
   private gizmoMode: GizmoMode = 'translate';
   private playState: PlayState = 'stopped';
+  private debugColliders = false;
   private pendingStepCount = 0;
 
   private tileBrush: TileBrushConfig = {
@@ -262,10 +264,15 @@ export class SceneViewportRuntime {
     this.gameplayRuntime = new GameplayRuntime({
       onLog: (level, source, message) =>
         this.callbacks.onLog?.(level, `[${source}] ${message}`),
-      onPlayAudio: (assetId, volume, loop, channel) => {
+      onPlayAudio: (assetId, volume, loop, channel, crossfadeMs) => {
         const asset = this.currentProject?.assets[assetId];
         if (asset?.kind === 'audio') {
-          this.audioMixer.playClip(asset.dataUrl, { volume, loop, channel });
+          this.audioMixer.playClip(asset.dataUrl, {
+            volume,
+            loop,
+            channel,
+            crossfadeMs,
+          });
         }
       },
       onPlayRetroSfx: (kind) => this.audioMixer.playRetroSfx(kind),
@@ -761,6 +768,16 @@ export class SceneViewportRuntime {
     this.gameplayRuntime.useHotbarSlot(this.currentProject, index);
   }
 
+  setDebugColliders(enabled: boolean): void {
+    this.debugColliders = enabled;
+    const show = this.playState === 'stopped' || this.debugColliders;
+    for (const rec of this.entityRecords.values()) {
+      for (const col of rec.colliders.values()) {
+        col.helper.visible = show;
+      }
+    }
+  }
+
   setPlayState(state: PlayState): void {
     const prevState = this.playState;
     this.playState = state;
@@ -794,7 +811,7 @@ export class SceneViewportRuntime {
         c.helper.visible = isStopped;
       }
       for (const col of rec.colliders.values()) {
-        col.helper.visible = isStopped;
+        col.helper.visible = isStopped || this.debugColliders;
       }
     }
 
@@ -915,6 +932,7 @@ export class SceneViewportRuntime {
   ): void {
     const activeIds = new Set(entity.components.map((c) => c.id));
     const showHelpers = this.playState === 'stopped';
+    const showColliderHelpers = showHelpers || this.debugColliders;
 
     // Prune removed components
     for (const [cid, sp] of rec.sprites.entries()) {
@@ -976,9 +994,12 @@ export class SceneViewportRuntime {
       }
     }
 
+    const shaderFx = entity.components.find(
+      (c): c is ShaderEffectComponent => c.type === 'ShaderEffect' && c.enabled
+    );
     for (const comp of entity.components) {
       if (comp.type === 'SpriteRenderer') {
-        this.syncSpriteComponent(entity.id, comp, rec, project);
+        this.syncSpriteComponent(entity.id, comp, rec, project, shaderFx);
       } else if (comp.type === 'MeshRenderer') {
         this.syncMeshComponent(entity.id, comp, rec, project);
       } else if (comp.type === 'Tilemap') {
@@ -992,7 +1013,7 @@ export class SceneViewportRuntime {
       } else if (comp.type === 'Camera') {
         this.syncCameraComponent(entity.id, comp, rec, showHelpers);
       } else if (comp.type === 'Collider') {
-        this.syncColliderComponent(entity.id, comp, rec, showHelpers);
+        this.syncColliderComponent(entity.id, comp, rec, showColliderHelpers);
       }
     }
   }
@@ -1047,7 +1068,8 @@ export class SceneViewportRuntime {
     entityId: string,
     comp: SpriteRendererComponent,
     rec: EntityRuntimeRecord,
-    project: VoksaProject
+    project: VoksaProject,
+    shaderFx?: ShaderEffectComponent
   ): void {
     let instance = rec.sprites.get(comp.id);
     if (!instance) {
@@ -1057,7 +1079,7 @@ export class SceneViewportRuntime {
     }
     instance.mesh.visible = comp.enabled;
     const asset = comp.assetId ? project.assets[comp.assetId] : undefined;
-    instance.updateConfig(comp, asset, this.textureCache);
+    instance.updateConfig(comp, asset, this.textureCache, shaderFx);
   }
 
   private syncMeshComponent(

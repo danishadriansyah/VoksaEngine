@@ -154,6 +154,8 @@ export interface EntityNode {
   name: string;
   parentId: string | null;
   childIds: string[];
+  /** Optional linked PrefabAsset id for Unity-style Prefab Instance Sync */
+  prefabId?: string | null;
   visible: boolean;
   locked: boolean;
   transform: Transform;

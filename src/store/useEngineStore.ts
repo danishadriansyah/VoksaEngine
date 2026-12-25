@@ -48,6 +48,7 @@ interface EngineStoreState {
   runtimeUi: RuntimeUiSnapshot | null;
   hudPreviewInEditor: boolean;
   hudEditMode: boolean;
+  debugColliders: boolean;
   stepSignal: number;
   focusSignal: number;
   resetCameraSignal: number;
@@ -71,6 +72,7 @@ interface EngineStoreState {
   setRuntimeUi: (ui: RuntimeUiSnapshot | null) => void;
   toggleHudPreview: () => void;
   toggleHudEditMode: () => void;
+  toggleDebugColliders: () => void;
   toggleAiDrawer: () => void;
   setStats: (stats: { fps: number; entities: number; drawCalls: number }) => void;
   triggerFocus: () => void;
@@ -109,6 +111,7 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
   runtimeUi: null,
   hudPreviewInEditor: false,
   hudEditMode: false,
+  debugColliders: false,
   stepSignal: 0,
   focusSignal: 0,
   resetCameraSignal: 0,
@@ -275,6 +278,9 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
       hudEditMode: !s.hudEditMode,
       hudPreviewInEditor: !s.hudEditMode ? true : s.hudPreviewInEditor,
     })),
+
+  toggleDebugColliders: () =>
+    set((s) => ({ debugColliders: !s.debugColliders })),
 
   toggleAiDrawer: () => set((s) => ({ aiDrawerOpen: !s.aiDrawerOpen })),
 

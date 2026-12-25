@@ -39,7 +39,7 @@ import {
   applyAnimationClipAtTime,
   resolveNextAnimatorState,
 } from './AnimationRuntime';
-import type { RetroSfxName } from './AudioMixer';
+import { computeSpatialAttenuation, type RetroSfxName } from './AudioMixer';
 import { findGridPath } from './PathfindingSystem';
 import {
   aabbIntersects,
@@ -106,7 +106,8 @@ export interface GameplayRuntimeHooks {
     assetId: string,
     volume: number,
     loop: boolean,
-    channel?: 'sfx' | 'bgm'
+    channel?: 'sfx' | 'bgm',
+    crossfadeMs?: number
   ) => void;
   onPlayRetroSfx?: (kind: RetroSfxName) => void;
   onSpawnParticleBurst?: (
@@ -252,6 +253,7 @@ export class GameplayRuntime {
       name: clonedTemplate.name,
       parentId: null,
       childIds: [],
+      prefabId: asset.id,
       visible: true,
       locked: false,
       transform: {
@@ -1007,11 +1009,24 @@ export class GameplayRuntime {
           (c): c is AudioSourceComponent => c.type === 'AudioSource'
         );
         if (audioComp && audioComp.assetId) {
+          const listener =
+            Object.values(scene.entities).find((e) =>
+              e.components.some((c) => c.type === 'CharacterController' && c.enabled)
+            ) ?? owner;
+          const atten = audioComp.spatial
+            ? computeSpatialAttenuation(
+                target.transform.position,
+                listener.transform.position,
+                audioComp.refDistance ?? 2.5,
+                audioComp.maxDistance ?? 14
+              )
+            : 1;
           this.hooks.onPlayAudio?.(
             audioComp.assetId,
-            audioComp.volume,
+            audioComp.volume * atten,
             audioComp.loop,
-            audioComp.channel
+            audioComp.channel,
+            audioComp.crossfadeMs
           );
         } else if (rule.actionValue && project.assets[rule.actionValue]) {
           this.hooks.onPlayAudio?.(rule.actionValue, 0.8, false, 'sfx');

@@ -48,7 +48,9 @@ export function ViewportCanvas() {
   const runtimeUi = useEngineStore((s) => s.runtimeUi);
   const hudPreviewInEditor = useEngineStore((s) => s.hudPreviewInEditor);
   const hudEditMode = useEngineStore((s) => s.hudEditMode);
+  const debugColliders = useEngineStore((s) => s.debugColliders);
   const toggleHudEditMode = useEngineStore((s) => s.toggleHudEditMode);
+  const toggleDebugColliders = useEngineStore((s) => s.toggleDebugColliders);
   const stepSignal = useEngineStore((s) => s.stepSignal);
   const focusSignal = useEngineStore((s) => s.focusSignal);
   const resetCameraSignal = useEngineStore((s) => s.resetCameraSignal);
@@ -138,6 +140,10 @@ export function ViewportCanvas() {
   }, [playState]);
 
   useEffect(() => {
+    runtimeRef.current?.setDebugColliders(debugColliders);
+  }, [debugColliders]);
+
+  useEffect(() => {
     if (stepSignal > 0) {
       runtimeRef.current?.stepOnce();
     }
@@ -221,6 +227,7 @@ export function ViewportCanvas() {
           {
             type: 'CREATE_ENTITY',
             name: asset.template.name,
+            prefabId: asset.id,
             transform: {
               ...asset.template.transform,
               position: worldPos,
@@ -438,7 +445,20 @@ export function ViewportCanvas() {
       )}
 
       {/* Top-Right Telemetry & Mode Pill */}
-      <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 pointer-events-none">
+      <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 pointer-events-auto z-20">
+        <button
+          type="button"
+          onClick={toggleDebugColliders}
+          title="Toggle Visible Collision Shapes (even during Play Mode)"
+          className={`px-2 py-1 rounded-md border font-mono text-[10px] font-semibold transition-colors cursor-pointer ${
+            debugColliders
+              ? 'bg-[#004e5a]/90 border-[#5cd6ed] text-[#5cd6ed]'
+              : 'bg-[#121318]/90 border-[#2f3035] text-[#76767d] hover:text-[#e3e2e8]'
+          }`}
+        >
+          Colliders {debugColliders ? 'ON' : 'OFF'}
+        </button>
+
         {playState !== 'stopped' && (
           <div
             className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-bold uppercase tracking-wider shadow-lg ${

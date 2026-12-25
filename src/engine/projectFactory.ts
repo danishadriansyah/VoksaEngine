@@ -562,6 +562,7 @@ export function createStarterProject(): VoksaProject {
     name,
     parentId: null,
     childIds: [],
+    prefabId: slimePrefab.id,
     visible: true,
     locked: false,
     transform: createDefaultTransform({

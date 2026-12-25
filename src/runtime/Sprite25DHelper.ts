@@ -3,12 +3,19 @@ import {
   computeFrameUv,
   resolveTagFrameRange,
 } from '../engine/voksaPixelImporter';
-import type { SpriteRendererComponent } from '../types/components';
+import type {
+  ShaderEffectComponent,
+  SpriteRendererComponent,
+} from '../types/components';
 import type {
   AssetRecord,
   SpritesheetAsset,
   TextureAsset,
 } from '../types/project';
+import {
+  createSpriteFxShaderMaterial,
+  updateSpriteFxMaterialUniforms,
+} from './ShaderEffectHelper';
 import type { TextureCache } from './TextureCache';
 
 export class Sprite25DInstance {
@@ -24,6 +31,9 @@ export class Sprite25DInstance {
   private lastActiveTag = '';
   private lastGeomSignature = '';
   private lastLit = true;
+  private shaderFx: ShaderEffectComponent | null = null;
+  private hasActiveShaderFx = false;
+  private fxClock = 0;
 
   constructor(component: SpriteRendererComponent, entityId: string) {
     this.component = component;
@@ -42,9 +52,17 @@ export class Sprite25DInstance {
   updateConfig(
     component: SpriteRendererComponent,
     asset: AssetRecord | undefined,
-    textureCache: TextureCache
+    textureCache: TextureCache,
+    shaderFx?: ShaderEffectComponent
   ): void {
     this.component = component;
+    const nextFx =
+      shaderFx && shaderFx.enabled && shaderFx.preset !== 'none'
+        ? shaderFx
+        : null;
+    const fxChanged = Boolean(nextFx) !== this.hasActiveShaderFx;
+    this.shaderFx = nextFx;
+    this.hasActiveShaderFx = Boolean(nextFx);
 
     const validAsset =
       asset && (asset.kind === 'spritesheet' || asset.kind === 'texture')
@@ -71,7 +89,7 @@ export class Sprite25DInstance {
       this.lastAssetSignature = assetSig;
       this.lastLit = component.lit;
       this.loadAssetTexture(validAsset, textureCache);
-    } else if (this.lastLit !== component.lit) {
+    } else if (this.lastLit !== component.lit || fxChanged) {
       this.lastLit = component.lit;
       this.rebuildMaterial();
     } else {
@@ -158,7 +176,15 @@ export class Sprite25DInstance {
     if (Array.isArray(oldMat)) oldMat.forEach((m) => m.dispose());
     else oldMat.dispose();
 
-    this.mesh.material = this.createMaterial(this.component, this.texture);
+    this.mesh.material =
+      this.shaderFx && this.texture
+        ? createSpriteFxShaderMaterial(
+            this.texture,
+            this.shaderFx,
+            this.component.tint,
+            this.component.opacity
+          )
+        : this.createMaterial(this.component, this.texture);
 
     if (this.depthMaterial) {
       this.depthMaterial.dispose();
@@ -178,6 +204,17 @@ export class Sprite25DInstance {
   }
 
   private syncMaterialProps(): void {
+    if (this.mesh.material instanceof THREE.ShaderMaterial && this.shaderFx && this.texture) {
+      updateSpriteFxMaterialUniforms(
+        this.mesh.material,
+        this.texture,
+        this.shaderFx,
+        this.component.tint,
+        this.component.opacity,
+        this.fxClock
+      );
+      return;
+    }
     const mat = this.mesh.material as
       | THREE.MeshStandardMaterial
       | THREE.MeshBasicMaterial;
@@ -254,6 +291,18 @@ export class Sprite25DInstance {
   }
 
   tick(dtSeconds: number, allowPlayback: boolean): number | null {
+    if (this.mesh.material instanceof THREE.ShaderMaterial && this.shaderFx && this.texture) {
+      this.fxClock += dtSeconds;
+      updateSpriteFxMaterialUniforms(
+        this.mesh.material,
+        this.texture,
+        this.shaderFx,
+        this.component.tint,
+        this.component.opacity,
+        this.fxClock
+      );
+    }
+
     if (
       !allowPlayback ||
       !this.component.playing ||

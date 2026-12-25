@@ -479,6 +479,21 @@ export function createDefaultComponent(
         volume: 0.8,
         loop: false,
         playOnStart: false,
+        spatial: false,
+        refDistance: 2.5,
+        maxDistance: 14,
+        crossfadeMs: 600,
+        ...overrides,
+      } as EntityComponent;
+    case 'ShaderEffect':
+      return {
+        ...base,
+        type: 'ShaderEffect',
+        preset: 'outline',
+        color: '#5cd6ed',
+        intensity: 0.65,
+        speed: 2.5,
+        thickness: 1.5,
         ...overrides,
       } as EntityComponent;
     case 'Script':
@@ -887,6 +902,7 @@ export function executeSceneCommands(
           name: cmd.name.trim() || 'Entity',
           parentId,
           childIds: [],
+          ...(cmd.prefabId ? { prefabId: cmd.prefabId } : {}),
           visible: true,
           locked: false,
           transform,
@@ -947,6 +963,10 @@ export function executeSceneCommands(
           cmd.patch.locked !== target.locked
         ) {
           target.locked = cmd.patch.locked;
+          changed = true;
+        }
+        if (cmd.patch.prefabId !== undefined && cmd.patch.prefabId !== target.prefabId) {
+          target.prefabId = cmd.patch.prefabId;
           changed = true;
         }
         break;
@@ -1266,6 +1286,50 @@ export function executeSceneCommands(
           ...cmd.patch,
         };
         changed = true;
+        break;
+      }
+
+      case 'SYNC_PREFAB_INSTANCES': {
+        const asset = next.assets[cmd.prefabId];
+        if (!asset || asset.kind !== 'prefab') {
+          errors.push(`Prefab '${cmd.prefabId}' not found.`);
+          break;
+        }
+
+        if (cmd.sourceEntityId) {
+          const sourceEnt = scene.entities[cmd.sourceEntityId];
+          if (!sourceEnt) {
+            errors.push(`Source entity '${cmd.sourceEntityId}' not found.`);
+            break;
+          }
+          asset.template = {
+            name: sourceEnt.name,
+            visible: sourceEnt.visible,
+            locked: sourceEnt.locked,
+            transform: createDefaultTransform({
+              rotation: sourceEnt.transform.rotation,
+              scale: sourceEnt.transform.scale,
+            }),
+            components: JSON.parse(
+              JSON.stringify(sourceEnt.components)
+            ) as EntityComponent[],
+          };
+          changed = true;
+        }
+
+        for (const sc of next.scenes) {
+          for (const ent of Object.values(sc.entities)) {
+            if (ent.prefabId !== cmd.prefabId) continue;
+            if (cmd.sourceEntityId && ent.id === cmd.sourceEntityId) continue;
+            ent.transform.scale = [...asset.template.transform.scale] as Vec3;
+            ent.components = (
+              JSON.parse(
+                JSON.stringify(asset.template.components)
+              ) as EntityComponent[]
+            ).map((c) => ({ ...c, id: generateId('cmp') }));
+            changed = true;
+          }
+        }
         break;
       }
 
