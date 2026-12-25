@@ -1,5 +1,10 @@
 import type { SceneCommand } from './commands';
-import type { CameraMode, HudConfig, Transform } from './project';
+import type {
+  CameraMode,
+  HudConfig,
+  PostProcessingConfig,
+  Transform,
+} from './project';
 
 export type AIMode = 'gemini' | 'mcp';
 
@@ -35,11 +40,13 @@ export interface SceneStateSnapshot {
     ambientLightColor: string;
     ambientLightIntensity: number;
     fogEnabled: boolean;
+    postProcessing?: PostProcessingConfig;
     entityCount: number;
     entities: Array<{
       id: string;
       name: string;
       parentId: string | null;
+      prefabId?: string | null;
       visible: boolean;
       transform: Transform;
       components: Array<Record<string, unknown>>;

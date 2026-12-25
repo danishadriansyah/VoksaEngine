@@ -1,4 +1,5 @@
 import { getActiveScene } from './commandDispatcher';
+import { getEffectiveTilemapLayers } from './tilePalette';
 import type { SceneStateSnapshot } from '../types/ai';
 import type { VoksaProject } from '../types/project';
 
@@ -27,22 +28,38 @@ export function buildSceneStateSnapshot(
       ambientLightColor: scene.ambientLightColor,
       ambientLightIntensity: scene.ambientLightIntensity,
       fogEnabled: Boolean(scene.fogEnabled),
+      postProcessing: scene.postProcessing,
       entityCount: Object.keys(scene.entities).length,
       entities: Object.values(scene.entities).map((ent) => ({
         id: ent.id,
         name: ent.name,
         parentId: ent.parentId,
+        ...(ent.prefabId ? { prefabId: ent.prefabId } : {}),
         visible: ent.visible,
         transform: ent.transform,
         components: ent.components.map((c) => {
           if (c.type === 'Tilemap') {
+            const layers = getEffectiveTilemapLayers(c);
             return {
               id: c.id,
               type: c.type,
               mode: c.mode,
               cellSize: c.cellSize,
               autoColliders: c.autoColliders,
-              paintedCellCount: Object.keys(c.tiles).length,
+              autoTile: c.autoTile !== false,
+              activeLayerId: c.activeLayerId ?? layers[0]?.id,
+              layers: layers.map((l) => ({
+                id: l.id,
+                name: l.name,
+                visible: l.visible,
+                collidable: l.collidable,
+                zOffset: l.zOffset,
+                cellCount: Object.keys(l.tiles).length,
+              })),
+              paintedCellCount: layers.reduce(
+                (sum, l) => sum + Object.keys(l.tiles).length,
+                0
+              ),
             };
           }
           if (c.type === 'Script') {

@@ -2,7 +2,7 @@ export const DEFAULT_PROTOCOL_VERSION = '2025-03-26';
 
 export const MCP_SERVER_INFO = {
   name: 'voksa-engine-mcp',
-  version: '0.1.0',
+  version: '0.2.0',
 };
 
 export interface JsonRpcRequest {
@@ -52,6 +52,7 @@ const VALID_SCENE_COMMANDS = new Set<string>([
   'SWITCH_SCENE',
   'UPDATE_SCENE',
   'UPDATE_HUD',
+  'SYNC_PREFAB_INSTANCES',
   'UPDATE_PROJECT_SETTINGS',
 ]);
 
@@ -81,7 +82,7 @@ export const MCP_TOOLS = [
   {
     name: 'get_scene_state',
     description:
-      'Returns the active Voksa Engine scene state as compact JSON: cameraMode, entities (ids, transforms, components), asset registry (spritesheet tags, dialogue assets), and HUD configuration.',
+      'Returns the active Voksa Engine scene state as compact JSON: cameraMode, postProcessing, entities (ids, prefabId, transforms, components including Tilemap layers, ParallaxLayer, MovingPlatform, AnimationPlayer, Animator, ShaderEffect, EnemyAI), asset registry (spritesheet tags, dialogue assets, prefabs), and HUD/inventory configuration.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -90,7 +91,7 @@ export const MCP_TOOLS = [
   {
     name: 'execute_scene_commands',
     description:
-      'Executes a batch of Undo-safe SceneCommand mutations in Voksa Engine (CREATE_ENTITY, DELETE_ENTITY, UPDATE_ENTITY, REPARENT_ENTITY, UPDATE_TRANSFORM, ADD_COMPONENT, UPDATE_COMPONENT, REMOVE_COMPONENT, PAINT_TILES, IMPORT_ASSET, UPDATE_ASSET, DELETE_ASSET, CREATE_SCENE, SWITCH_SCENE, UPDATE_SCENE, UPDATE_HUD, UPDATE_PROJECT_SETTINGS).',
+      'Executes a batch of Undo-safe SceneCommand mutations in Voksa Engine (CREATE_ENTITY with presets empty|sprite2d|billboard25d|mesh3d|tilemap|parallax|movingPlatform|slope|camera|directionalLight|pointLight|particle|dialogueNpc|enemy|portal|projectile|trigger, DELETE_ENTITY, UPDATE_ENTITY, REPARENT_ENTITY, UPDATE_TRANSFORM, ADD_COMPONENT, UPDATE_COMPONENT, REMOVE_COMPONENT, PAINT_TILES with optional layerId, IMPORT_ASSET, UPDATE_ASSET, DELETE_ASSET, CREATE_SCENE, SWITCH_SCENE, UPDATE_SCENE including postProcessing, UPDATE_HUD including title/hotbar/widgets, SYNC_PREFAB_INSTANCES, UPDATE_PROJECT_SETTINGS).',
     inputSchema: {
       type: 'object',
       properties: {

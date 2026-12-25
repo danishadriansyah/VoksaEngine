@@ -1,6 +1,7 @@
 import {
   Box,
   Download,
+  FilePlus2,
   FolderOpen,
   HelpCircle,
   Pause,
@@ -29,9 +30,13 @@ const CAMERA_MODES: CameraMode[] = ['2D', '2.5D', '3D'];
 
 interface TopHeaderBarProps {
   onOpenExport: () => void;
+  onOpenTemplates: () => void;
 }
 
-export function TopHeaderBar({ onOpenExport }: TopHeaderBarProps) {
+export function TopHeaderBar({
+  onOpenExport,
+  onOpenTemplates,
+}: TopHeaderBarProps) {
   const project = useEngineStore((s) => s.runtimeProject ?? s.project);
   const canUndo = useEngineStore((s) => s.past.length > 0 && s.playState === 'stopped');
   const canRedo = useEngineStore((s) => s.future.length > 0 && s.playState === 'stopped');
@@ -282,6 +287,16 @@ export function TopHeaderBar({ onOpenExport }: TopHeaderBarProps) {
         </div>
 
         <div className="flex items-center gap-1 pl-1.5 border-l border-[#2f3035]">
+          <button
+            type="button"
+            onClick={onOpenTemplates}
+            title="New Project from Genre Template (2.5D / Top-Down / 3D / Blank)"
+            className="flex items-center gap-1 px-2 py-1 rounded text-[11px] bg-[#292a2f] hover:bg-[#34343a] border border-[#2f3035] text-[#ffb692] cursor-pointer"
+          >
+            <FilePlus2 className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">New</span>
+          </button>
+
           <button
             type="button"
             onClick={handleSaveJson}

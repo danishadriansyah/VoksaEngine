@@ -5,6 +5,7 @@ import { BottomDock } from './components/BottomDock';
 import { ExportGameModal } from './components/ExportGameModal';
 import { HierarchyPanel } from './components/HierarchyPanel';
 import { InspectorPanel } from './components/InspectorPanel';
+import { NewProjectModal } from './components/NewProjectModal';
 import { TopHeaderBar } from './components/TopHeaderBar';
 import { ViewportCanvas } from './components/ViewportCanvas';
 import { mcpSceneBridge } from './engine/mcpSceneBridge';
@@ -27,6 +28,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 export function App() {
   const hydrateFromAutosave = useEngineStore((s) => s.hydrateFromAutosave);
   const [exportOpen, setExportOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
 
   useEffect(() => {
     void hydrateFromAutosave();
@@ -135,7 +137,10 @@ export function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#121318] text-[#e3e2e8] overflow-hidden">
-      <TopHeaderBar onOpenExport={() => setExportOpen(true)} />
+      <TopHeaderBar
+        onOpenExport={() => setExportOpen(true)}
+        onOpenTemplates={() => setTemplatesOpen(true)}
+      />
 
       <div className="flex-1 flex min-h-0 min-w-0">
         <HierarchyPanel />
@@ -150,6 +155,10 @@ export function App() {
       </div>
 
       <AISettingsModal />
+      <NewProjectModal
+        open={templatesOpen}
+        onClose={() => setTemplatesOpen(false)}
+      />
       <ExportGameModal open={exportOpen} onClose={() => setExportOpen(false)} />
     </div>
   );
