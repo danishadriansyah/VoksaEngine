@@ -1,3 +1,5 @@
+import type { TilemapComponent, TilemapLayer } from '../types/components';
+
 export interface BuiltinTileDef {
   id: number;
   name: string;
@@ -103,4 +105,54 @@ export function parseTileKey(key: string): [number, number, number] | null {
     return null;
   }
   return [Math.trunc(x), Math.trunc(y), Math.trunc(z)];
+}
+
+/**
+ * Computes a 4-bit cardinal neighbor mask (N=1, E=2, S=4, W=8) for 2D/2.5D autotiling.
+ * Exposed edges (bit=0) render crisp highlights, moss/grass tops, or outer bevels.
+ */
+export function computeTileAutoMask(
+  tiles: Record<string, number>,
+  gx: number,
+  gy: number,
+  gz: number
+): number {
+  let mask = 0;
+  if ((tiles[makeTileKey(gx, gy + 1, gz)] ?? 0) > 0) mask |= 1; // North (above)
+  if ((tiles[makeTileKey(gx + 1, gy, gz)] ?? 0) > 0) mask |= 2; // East (right)
+  if ((tiles[makeTileKey(gx, gy - 1, gz)] ?? 0) > 0) mask |= 4; // South (below)
+  if ((tiles[makeTileKey(gx - 1, gy, gz)] ?? 0) > 0) mask |= 8; // West (left)
+  return mask;
+}
+
+/**
+ * Normalizes a TilemapComponent into a unified layer list while preserving
+ * 100% backward compatibility with single-layer `comp.tiles` projects.
+ */
+export function getEffectiveTilemapLayers(
+  comp: TilemapComponent
+): TilemapLayer[] {
+  if (Array.isArray(comp.layers) && comp.layers.length > 0) {
+    return comp.layers;
+  }
+  return [
+    {
+      id: 'layer_terrain',
+      name: 'Terrain',
+      visible: true,
+      collidable: comp.autoColliders !== false,
+      zOffset: 0,
+      opacity: 1,
+      tiles: comp.tiles ?? {},
+    },
+  ];
+}
+
+export function getActiveTilemapLayer(comp: TilemapComponent): TilemapLayer {
+  const layers = getEffectiveTilemapLayers(comp);
+  if (comp.activeLayerId) {
+    const found = layers.find((l) => l.id === comp.activeLayerId);
+    if (found) return found;
+  }
+  return layers[0];
 }

@@ -72,6 +72,7 @@ export type SceneCommand =
   | {
       type: 'PAINT_TILES';
       entityId: string;
+      layerId?: string;
       cells: TilePaintCell[];
     }
   | {

@@ -12,6 +12,7 @@ import type {
   EventGraphComponent,
   HealthComponent,
   LightComponent,
+  MovingPlatformComponent,
   ParticlePreset,
   PortalTriggerComponent,
   ProjectileComponent,
@@ -51,6 +52,7 @@ interface EntitySimState {
   velocity: Vec3;
   knockbackVel: Vec3;
   grounded: boolean;
+  groundEntityId: string | null;
   coyoteTimerMs: number;
   jumpBufferMs: number;
   attackTimerMs: number;
@@ -59,6 +61,9 @@ interface EntitySimState {
   originalTint: string | null;
   spawnOrigin: Vec3 | null;
   patrolDir: 1 | -1;
+  platformWaypointIdx: number;
+  platformDir: 1 | -1;
+  platformPauseMs: number;
   projectileAge: number;
   facingDir: 'left' | 'right' | 'up' | 'down';
   activeTriggers: Set<string>;
@@ -558,6 +563,7 @@ export class GameplayRuntime {
         velocity: [0, 0, 0],
         knockbackVel: [0, 0, 0],
         grounded: false,
+        groundEntityId: null,
         coyoteTimerMs: 0,
         jumpBufferMs: 0,
         attackTimerMs: 0,
@@ -566,6 +572,9 @@ export class GameplayRuntime {
         originalTint: null,
         spawnOrigin: null,
         patrolDir: 1,
+        platformWaypointIdx: 1,
+        platformDir: 1,
+        platformPauseMs: 0,
         projectileAge: 0,
         facingDir: 'right',
         activeTriggers: new Set<string>(),
@@ -959,6 +968,22 @@ export class GameplayRuntime {
       return;
     }
 
+    // 1.5 Step Moving Platforms first and record per-frame carry deltas
+    const platformCarryDeltas = new Map<string, Vec3>();
+    for (const entity of entities) {
+      if (!entity.visible) continue;
+      const plat = entity.components.find(
+        (c): c is MovingPlatformComponent =>
+          c.type === 'MovingPlatform' && c.enabled
+      );
+      if (plat) {
+        const delta = this.stepMovingPlatform(entity, plat, dt);
+        if (plat.carryPlayer !== false && (delta[0] !== 0 || delta[1] !== 0 || delta[2] !== 0)) {
+          platformCarryDeltas.set(entity.id, delta);
+        }
+      }
+    }
+
     // 2. Character Controllers, Enemy AI, Projectiles & RigidBodies
     for (const entity of entities) {
       if (!entity.visible) continue;
@@ -969,6 +994,15 @@ export class GameplayRuntime {
       );
 
       if (controller) {
+        const sim = this.getSimState(entity.id);
+        const carry = sim.groundEntityId
+          ? platformCarryDeltas.get(sim.groundEntityId)
+          : undefined;
+        if (carry) {
+          entity.transform.position[0] += carry[0];
+          entity.transform.position[1] += carry[1];
+          entity.transform.position[2] += carry[2];
+        }
         this.stepCharacterController(project, scene, entity, controller, input, dt);
         continue;
       }
@@ -1358,6 +1392,74 @@ export class GameplayRuntime {
     }
   }
 
+  private stepMovingPlatform(
+    entity: EntityNode,
+    plat: MovingPlatformComponent,
+    dt: number
+  ): Vec3 {
+    const wps = plat.waypoints;
+    if (!Array.isArray(wps) || wps.length < 2) return [0, 0, 0];
+
+    const sim = this.getSimState(entity.id);
+    if (!sim.spawnOrigin) {
+      sim.spawnOrigin = [...entity.transform.position];
+      sim.platformWaypointIdx = 1;
+      sim.platformDir = 1;
+      sim.platformPauseMs = 0;
+    }
+
+    if (sim.platformPauseMs > 0) {
+      sim.platformPauseMs = Math.max(0, sim.platformPauseMs - dt * 1000);
+      return [0, 0, 0];
+    }
+
+    const idx = Math.max(0, Math.min(wps.length - 1, sim.platformWaypointIdx));
+    const targetWp = wps[idx];
+    const targetPos: Vec3 = [
+      sim.spawnOrigin[0] + targetWp[0],
+      sim.spawnOrigin[1] + targetWp[1],
+      sim.spawnOrigin[2] + targetWp[2],
+    ];
+
+    const prev: Vec3 = [...entity.transform.position];
+    const dx = targetPos[0] - prev[0];
+    const dy = targetPos[1] - prev[1];
+    const dz = targetPos[2] - prev[2];
+    const dist = Math.hypot(dx, dy, dz);
+    const maxStep = Math.max(0.05, plat.speed || 2) * dt;
+
+    if (dist <= maxStep) {
+      entity.transform.position = [...targetPos];
+      sim.platformPauseMs = Math.max(0, plat.pauseMs || 0);
+      if (plat.mode === 'loop') {
+        sim.platformWaypointIdx = (idx + 1) % wps.length;
+      } else {
+        let nextIdx = idx + sim.platformDir;
+        if (nextIdx >= wps.length) {
+          sim.platformDir = -1;
+          nextIdx = Math.max(0, wps.length - 2);
+        } else if (nextIdx < 0) {
+          sim.platformDir = 1;
+          nextIdx = Math.min(wps.length - 1, 1);
+        }
+        sim.platformWaypointIdx = nextIdx;
+      }
+    } else {
+      const k = maxStep / dist;
+      entity.transform.position = [
+        prev[0] + dx * k,
+        prev[1] + dy * k,
+        prev[2] + dz * k,
+      ];
+    }
+
+    return [
+      entity.transform.position[0] - prev[0],
+      entity.transform.position[1] - prev[1],
+      entity.transform.position[2] - prev[2],
+    ];
+  }
+
   private stepCharacterController(
     project: VoksaProject,
     scene: Scene,
@@ -1429,19 +1531,31 @@ export class GameplayRuntime {
       sim.velocity[2] = 0;
       moving = moveX !== 0;
 
-      if (sim.grounded) sim.coyoteTimerMs = 110;
-      else sim.coyoteTimerMs = Math.max(0, sim.coyoteTimerMs - dt * 1000);
+      const dropThrough =
+        down && input.keysPressedThisFrame.has('Space') && sim.grounded;
 
-      if (jumpPressed) sim.jumpBufferMs = 120;
-      else sim.jumpBufferMs = Math.max(0, sim.jumpBufferMs - dt * 1000);
-
-      if (sim.jumpBufferMs > 0 && sim.coyoteTimerMs > 0) {
-        sim.velocity[1] = ctrl.jumpForce;
+      if (dropThrough) {
+        sim.velocity[1] = -2.2;
         sim.grounded = false;
+        sim.groundEntityId = null;
         sim.coyoteTimerMs = 0;
         sim.jumpBufferMs = 0;
-        this.hooks.onPlayRetroSfx?.('jump');
-        this.hooks.onSpawnParticleBurst?.(entity.id, 10, 'dust');
+      } else {
+        if (sim.grounded) sim.coyoteTimerMs = 110;
+        else sim.coyoteTimerMs = Math.max(0, sim.coyoteTimerMs - dt * 1000);
+
+        if (jumpPressed) sim.jumpBufferMs = 120;
+        else sim.jumpBufferMs = Math.max(0, sim.jumpBufferMs - dt * 1000);
+
+        if (sim.jumpBufferMs > 0 && sim.coyoteTimerMs > 0) {
+          sim.velocity[1] = ctrl.jumpForce;
+          sim.grounded = false;
+          sim.groundEntityId = null;
+          sim.coyoteTimerMs = 0;
+          sim.jumpBufferMs = 0;
+          this.hooks.onPlayRetroSfx?.('jump');
+          this.hooks.onSpawnParticleBurst?.(entity.id, 10, 'dust');
+        }
       }
 
       sim.velocity[1] += ctrl.gravity * dt;
@@ -1450,10 +1564,12 @@ export class GameplayRuntime {
         scene,
         entity,
         [sim.velocity[0] * dt, sim.velocity[1] * dt, 0],
-        solids
+        solids,
+        { dropThroughOneWay: dropThrough }
       );
       entity.transform.position = result.position;
       sim.grounded = result.grounded;
+      sim.groundEntityId = result.groundEntityId;
       if (result.grounded && sim.velocity[1] < 0) sim.velocity[1] = 0;
       if (result.hitCeiling && sim.velocity[1] > 0) sim.velocity[1] = 0;
     } else if (ctrl.mode === 'topdown') {
@@ -1517,6 +1633,7 @@ export class GameplayRuntime {
       );
       entity.transform.position = result.position;
       sim.grounded = result.grounded;
+      sim.groundEntityId = result.groundEntityId;
       if (result.grounded && sim.velocity[1] < 0) sim.velocity[1] = 0;
       if (result.hitCeiling && sim.velocity[1] > 0) sim.velocity[1] = 0;
     }

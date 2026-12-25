@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { getActiveScene } from '../engine/commandDispatcher';
+import { getActiveTilemapLayer, getEffectiveTilemapLayers } from '../engine/tilePalette';
 import type {
   CameraComponent,
   ColliderComponent,
   LightComponent,
   MeshRendererComponent,
+  ParallaxLayerComponent,
   ParticleEmitterComponent,
   ParticlePreset,
   SpriteRendererComponent,
@@ -24,6 +26,7 @@ import type {
 import { AudioMixer, type RetroSfxName } from './AudioMixer';
 import { GameplayRuntime, type RuntimeUiSnapshot } from './GameplayRuntime';
 import { GltfAssetLoader } from './GltfAssetLoader';
+import { ParallaxLayerInstance } from './ParallaxBackgroundHelper';
 import { ParticleEmitterInstance } from './ParticleSystem';
 import { PostProcessingPipeline } from './PostProcessingPipeline';
 import type { RuntimeInputState } from './ScriptRunner';
@@ -44,7 +47,7 @@ export interface TileBrushConfig {
 export interface ViewportCallbacks {
   onSelectEntity: (entityId: string | null) => void;
   onTransformCommit: (entityId: string, transform: Transform) => void;
-  onPaintTiles?: (entityId: string, cells: TilePaintCell[]) => void;
+  onPaintTiles?: (entityId: string, cells: TilePaintCell[], layerId?: string) => void;
   onRuntimeUiChange?: (ui: RuntimeUiSnapshot | null) => void;
   onStats?: (stats: { fps: number; entities: number; drawCalls: number }) => void;
   onLog?: (level: 'info' | 'warn' | 'error', message: string) => void;
@@ -55,6 +58,7 @@ interface EntityRuntimeRecord {
   sprites: Map<string, Sprite25DInstance>;
   meshes: Map<string, { object: THREE.Object3D; signature: string }>;
   tilemaps: Map<string, TilemapInstance>;
+  parallaxes: Map<string, ParallaxLayerInstance>;
   particles: Map<string, ParticleEmitterInstance>;
   lights: Map<string, { light: THREE.Light; helper: THREE.Mesh; baseIntensity: number; flicker: boolean; flickerSpeed: number; flickerAmount: number; signature: string }>;
   cameras: Map<string, { camera: THREE.Camera; helper: THREE.Group; signature: string }>;
@@ -433,7 +437,8 @@ export class SceneViewportRuntime {
     });
 
     // Non-mutating live preview during drag stroke so Undo snapshot stays pristine
-    const previewTiles: Record<string, number> = { ...target.comp.tiles };
+    const activeLayer = getActiveTilemapLayer(target.comp);
+    const previewTiles: Record<string, number> = { ...activeLayer.tiles };
     for (const [cellKey, cell] of this.strokePaintedCells.entries()) {
       if (cell.tileId === null) {
         delete previewTiles[cellKey];
@@ -447,7 +452,14 @@ export class SceneViewportRuntime {
       const asset = target.comp.assetId
         ? this.currentProject.assets[target.comp.assetId]
         : undefined;
-      tm.update({ ...target.comp, tiles: previewTiles }, asset, this.textureCache);
+      const previewLayers = getEffectiveTilemapLayers(target.comp).map((l) =>
+        l.id === activeLayer.id ? { ...l, tiles: previewTiles } : l
+      );
+      tm.update(
+        { ...target.comp, tiles: previewTiles, layers: previewLayers },
+        asset,
+        this.textureCache
+      );
     }
   }
 
@@ -509,7 +521,11 @@ export class SceneViewportRuntime {
       if (target && this.strokePaintedCells.size > 0) {
         const cells = Array.from(this.strokePaintedCells.values());
         this.strokePaintedCells.clear();
-        this.callbacks.onPaintTiles?.(target.entity.id, cells);
+        this.callbacks.onPaintTiles?.(
+          target.entity.id,
+          cells,
+          target.comp.activeLayerId
+        );
       }
       return;
     }
@@ -832,6 +848,7 @@ export class SceneViewportRuntime {
           sprites: new Map(),
           meshes: new Map(),
           tilemaps: new Map(),
+          parallaxes: new Map(),
           particles: new Map(),
           lights: new Map(),
           cameras: new Map(),
@@ -924,6 +941,13 @@ export class SceneViewportRuntime {
         rec.tilemaps.delete(cid);
       }
     }
+    for (const [cid, px] of rec.parallaxes.entries()) {
+      if (!activeIds.has(cid)) {
+        rec.group.remove(px.mesh);
+        px.dispose();
+        rec.parallaxes.delete(cid);
+      }
+    }
     for (const [cid, p] of rec.particles.entries()) {
       if (!activeIds.has(cid)) {
         rec.group.remove(p.mesh);
@@ -939,6 +963,8 @@ export class SceneViewportRuntime {
         this.syncMeshComponent(entity.id, comp, rec, project);
       } else if (comp.type === 'Tilemap') {
         this.syncTilemapComponent(entity.id, comp, rec, project);
+      } else if (comp.type === 'ParallaxLayer') {
+        this.syncParallaxComponent(entity.id, comp, rec, project);
       } else if (comp.type === 'ParticleEmitter') {
         this.syncParticleComponent(entity.id, comp, rec);
       } else if (comp.type === 'Light') {
@@ -963,6 +989,22 @@ export class SceneViewportRuntime {
       rec.group.add(instance.mesh);
     }
     instance.updateConfig(comp);
+  }
+
+  private syncParallaxComponent(
+    entityId: string,
+    comp: ParallaxLayerComponent,
+    rec: EntityRuntimeRecord,
+    project: VoksaProject
+  ): void {
+    let instance = rec.parallaxes.get(comp.id);
+    if (!instance) {
+      instance = new ParallaxLayerInstance(comp, entityId);
+      rec.parallaxes.set(comp.id, instance);
+      rec.group.add(instance.mesh);
+    }
+    const asset = comp.assetId ? project.assets[comp.assetId] : undefined;
+    instance.update(comp, asset, this.textureCache);
   }
 
   private syncTilemapComponent(
@@ -1215,7 +1257,7 @@ export class SceneViewportRuntime {
     rec: EntityRuntimeRecord,
     showHelpers: boolean
   ): void {
-    const sig = `${comp.shape}:${comp.size.join(',')}:${comp.offset.join(',')}:${comp.isTrigger}`;
+    const sig = `${comp.shape}:${comp.size.join(',')}:${comp.offset.join(',')}:${comp.isTrigger}:${Boolean(comp.oneWay)}:${comp.slope ?? 'none'}`;
     const existing = rec.colliders.get(comp.id);
     if (existing && existing.signature === sig) {
       existing.helper.visible = showHelpers && comp.enabled;
@@ -1228,16 +1270,45 @@ export class SceneViewportRuntime {
       rec.colliders.delete(comp.id);
     }
 
-    const baseGeom = new THREE.BoxGeometry(
-      Math.max(0.05, comp.size[0]),
-      Math.max(0.05, comp.size[1]),
-      Math.max(0.05, comp.size[2])
-    );
-    const edges = new THREE.EdgesGeometry(baseGeom);
-    baseGeom.dispose();
-    const mat = new THREE.LineBasicMaterial({
-      color: comp.isTrigger ? '#fbbf24' : '#4ade80',
-    });
+    const sx = Math.max(0.05, comp.size[0]);
+    const sy = Math.max(0.05, comp.size[1]);
+    const sz = Math.max(0.05, comp.size[2]);
+
+    let edges: THREE.BufferGeometry;
+    if (comp.slope && comp.slope !== 'none') {
+      const hx = sx / 2;
+      const hy = sy / 2;
+      const hz = sz / 2;
+      const pts: number[] = [];
+      const addSeg = (a: [number, number, number], b: [number, number, number]) => {
+        pts.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+      };
+      const lowX = comp.slope === 'right_up' ? -hx : hx;
+      const highX = comp.slope === 'right_up' ? hx : -hx;
+      for (const z of [-hz, hz]) {
+        addSeg([lowX, -hy, z], [highX, -hy, z]);
+        addSeg([highX, -hy, z], [highX, hy, z]);
+        addSeg([lowX, -hy, z], [highX, hy, z]);
+      }
+      addSeg([lowX, -hy, -hz], [lowX, -hy, hz]);
+      addSeg([highX, -hy, -hz], [highX, -hy, hz]);
+      addSeg([highX, hy, -hz], [highX, hy, hz]);
+      edges = new THREE.BufferGeometry();
+      edges.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    } else {
+      const baseGeom = new THREE.BoxGeometry(sx, sy, sz);
+      edges = new THREE.EdgesGeometry(baseGeom);
+      baseGeom.dispose();
+    }
+
+    const wireColor = comp.isTrigger
+      ? '#fbbf24'
+      : comp.slope && comp.slope !== 'none'
+        ? '#ffb692'
+        : comp.oneWay
+          ? '#5cd6ed'
+          : '#4ade80';
+    const mat = new THREE.LineBasicMaterial({ color: wireColor });
     const lines = new THREE.LineSegments(edges, mat);
     lines.position.set(...comp.offset);
     lines.userData.entityId = entityId;
@@ -1410,6 +1481,9 @@ export class SceneViewportRuntime {
     const allowPlayback = simDt > 0;
     this.elapsedClock += simDt;
     for (const [entityId, rec] of this.entityRecords.entries()) {
+      for (const parallax of rec.parallaxes.values()) {
+        parallax.syncCamera(renderCamera, rawDt);
+      }
       for (const sprite of rec.sprites.values()) {
         const enteredFrame = sprite.tick(simDt, allowPlayback);
         if (enteredFrame !== null && runGameplay && this.currentProject) {
@@ -1472,6 +1546,7 @@ export class SceneViewportRuntime {
     for (const sp of rec.sprites.values()) sp.dispose();
     for (const m of rec.meshes.values()) this.disposeObject3D(m.object);
     for (const tm of rec.tilemaps.values()) tm.dispose();
+    for (const px of rec.parallaxes.values()) px.dispose();
     for (const p of rec.particles.values()) p.dispose();
     for (const l of rec.lights.values()) this.disposeObject3D(l.helper);
     for (const c of rec.cameras.values()) this.disposeObject3D(c.helper);

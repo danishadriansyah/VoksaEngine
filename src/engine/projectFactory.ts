@@ -622,6 +622,8 @@ export function createStarterProject(): VoksaProject {
 
   const heroId = 'ent_hero_sprite';
   const tilemapId = 'ent_level_tilemap';
+  const parallaxId = 'ent_parallax_vista';
+  const movingPlatId = 'ent_moving_platform';
   const backdropFloorId = 'ent_sanctum_floor';
   const slime1Id = 'ent_slime_guard';
   const brazierId = 'ent_forge_brazier';
@@ -670,6 +672,8 @@ export function createStarterProject(): VoksaProject {
           heroId,
           slime1Id,
           tilemapId,
+          parallaxId,
+          movingPlatId,
           backdropFloorId,
           brazierId,
           elderNpcId,
@@ -698,7 +702,113 @@ export function createStarterProject(): VoksaProject {
                 cellSize: 1,
                 assetId: null,
                 autoColliders: true,
+                autoTile: true,
+                activeLayerId: 'layer_terrain',
+                layers: [
+                  {
+                    id: 'layer_bg',
+                    name: 'Background',
+                    visible: true,
+                    collidable: false,
+                    zOffset: -0.65,
+                    opacity: 0.7,
+                    tiles: {
+                      '-4,0,0': 7,
+                      '-4,1,0': 7,
+                      '-4,2,0': 7,
+                      '4,0,0': 7,
+                      '4,1,0': 7,
+                      '4,2,0': 7,
+                    },
+                  },
+                  {
+                    id: 'layer_terrain',
+                    name: 'Terrain',
+                    visible: true,
+                    collidable: true,
+                    zOffset: 0,
+                    opacity: 1,
+                    tiles: buildLevel1Tiles(),
+                  },
+                  {
+                    id: 'layer_fg',
+                    name: 'Foreground',
+                    visible: true,
+                    collidable: false,
+                    zOffset: 0.55,
+                    opacity: 1,
+                    tiles: {},
+                  },
+                ],
                 tiles: buildLevel1Tiles(),
+              }),
+            ],
+          },
+          [parallaxId]: {
+            id: parallaxId,
+            name: 'Sanctum Parallax Vista',
+            parentId: null,
+            childIds: [],
+            visible: true,
+            locked: false,
+            transform: createDefaultTransform({ position: [0, 2.2, 0] }),
+            components: [
+              createDefaultComponent('ParallaxLayer', {
+                id: 'cmp_parallax_vista',
+                preset: 'sanctum_pillars',
+                scrollFactorX: 0.25,
+                scrollFactorY: 0.08,
+                autoScrollX: 0.005,
+                depthZ: -5.5,
+                width: 38,
+                height: 12,
+                repeatX: 4,
+                tint: '#ffffff',
+                opacity: 0.88,
+              }),
+            ],
+          },
+          [movingPlatId]: {
+            id: movingPlatId,
+            name: 'Forge Lift Platform',
+            parentId: null,
+            childIds: [],
+            visible: true,
+            locked: false,
+            transform: createDefaultTransform({
+              position: [-1.2, 2.3, 0],
+              scale: [2.2, 0.35, 1.0],
+            }),
+            components: [
+              createDefaultComponent('MeshRenderer', {
+                id: 'cmp_lift_mesh',
+                source: 'primitive',
+                primitive: 'box',
+                color: '#c96832',
+                roughness: 0.5,
+                metalness: 0.35,
+                castShadow: true,
+                receiveShadow: true,
+              }),
+              createDefaultComponent('Collider', {
+                id: 'cmp_lift_col',
+                shape: 'box',
+                size: [1, 1, 1],
+                offset: [0, 0, 0],
+                isTrigger: false,
+                oneWay: true,
+                slope: 'none',
+              }),
+              createDefaultComponent('MovingPlatform', {
+                id: 'cmp_lift_mover',
+                waypoints: [
+                  [0, 0, 0],
+                  [2.6, 0, 0],
+                ],
+                speed: 1.5,
+                pauseMs: 500,
+                mode: 'pingpong',
+                carryPlayer: true,
               }),
             ],
           },

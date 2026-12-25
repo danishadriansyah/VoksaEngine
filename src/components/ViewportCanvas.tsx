@@ -90,11 +90,11 @@ export function ViewportCanvas() {
           .getState()
           .executeCommands([{ type: 'UPDATE_TRANSFORM', entityId, transform }]);
       },
-      onPaintTiles: (entityId, cells) => {
+      onPaintTiles: (entityId, cells, layerId) => {
         useEngineStore
           .getState()
           .executeCommands(
-            [{ type: 'PAINT_TILES', entityId, cells }],
+            [{ type: 'PAINT_TILES', entityId, layerId, cells }],
             `Painted ${cells.length} tile(s).`
           );
       },

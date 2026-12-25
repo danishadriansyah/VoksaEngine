@@ -144,6 +144,9 @@ export type EntityPreset =
   | 'enemy'
   | 'portal'
   | 'projectile'
+  | 'movingPlatform'
+  | 'parallax'
+  | 'slope'
   | 'trigger';
 
 export interface EntityNode {

@@ -1,5 +1,9 @@
-import { parseTileKey } from '../engine/tilePalette';
-import type { ColliderComponent, TilemapComponent } from '../types/components';
+import { getEffectiveTilemapLayers, parseTileKey } from '../engine/tilePalette';
+import type {
+  ColliderComponent,
+  ColliderSlope,
+  TilemapComponent,
+} from '../types/components';
 import type { EntityNode, Scene, Vec3 } from '../types/project';
 
 export interface WorldAabb {
@@ -11,12 +15,19 @@ export interface WorldAabb {
   minZ: number;
   maxZ: number;
   isTrigger: boolean;
+  oneWay?: boolean;
+  slope?: ColliderSlope;
   source: 'collider' | 'tilemap';
+}
+
+export interface MoveAndSlideOptions {
+  dropThroughOneWay?: boolean;
 }
 
 export interface MoveAndSlideResult {
   position: Vec3;
   grounded: boolean;
+  groundEntityId: string | null;
   hitCeiling: boolean;
   hitWallX: boolean;
   hitWallZ: boolean;
@@ -34,6 +45,18 @@ export function aabbIntersects(a: WorldAabb, b: WorldAabb): boolean {
     a.minZ < b.maxZ - EPS &&
     a.maxZ > b.minZ + EPS
   );
+}
+
+/**
+ * Computes the walkable Y surface height of a ramp/slope collider at a given world X.
+ */
+export function computeSlopeSurfaceY(solid: WorldAabb, worldX: number): number {
+  const width = Math.max(0.001, solid.maxX - solid.minX);
+  const t = Math.max(0, Math.min(1, (worldX - solid.minX) / width));
+  if (solid.slope === 'left_up') {
+    return solid.maxY - t * (solid.maxY - solid.minY);
+  }
+  return solid.minY + t * (solid.maxY - solid.minY);
 }
 
 /**
@@ -86,6 +109,8 @@ export function getEntityColliderAabb(
       minZ: cz - halfZ,
       maxZ: cz + halfZ,
       isTrigger: col.isTrigger,
+      oneWay: Boolean(col.oneWay),
+      slope: col.slope ?? 'none',
       source: 'collider',
     };
   }
@@ -138,7 +163,7 @@ export function collectSceneColliders(
       else solids.push(colBox);
     }
 
-    // 2. Tilemap auto-colliders
+    // 2. Multi-Layer Tilemap auto-colliders (only visible & collidable layers)
     const tilemap = entity.components.find(
       (c): c is TilemapComponent =>
         c.type === 'Tilemap' && c.enabled && c.autoColliders !== false
@@ -148,27 +173,33 @@ export function collectSceneColliders(
       const cell = Math.max(0.1, tilemap.cellSize || 1);
       const half = cell / 2;
       const halfZ = tilemap.mode === '2d' ? Math.max(0.5, half) : half;
+      const layers = getEffectiveTilemapLayers(tilemap);
 
-      for (const [key, tileId] of Object.entries(tilemap.tiles)) {
-        if (!tileId || tileId <= 0) continue;
-        const parsed = parseTileKey(key);
-        if (!parsed) continue;
-        const [gx, gy, gz] = parsed;
-        const cx = origin[0] + gx * cell;
-        const cy = origin[1] + gy * cell;
-        const cz = origin[2] + gz * cell;
+      for (const layer of layers) {
+        if (!layer.visible || !layer.collidable) continue;
+        for (const [key, tileId] of Object.entries(layer.tiles)) {
+          if (!tileId || tileId <= 0) continue;
+          const parsed = parseTileKey(key);
+          if (!parsed) continue;
+          const [gx, gy, gz] = parsed;
+          const cx = origin[0] + gx * cell;
+          const cy = origin[1] + gy * cell;
+          const cz = origin[2] + gz * cell + (layer.zOffset || 0);
 
-        solids.push({
-          entityId: entity.id,
-          minX: cx - half,
-          maxX: cx + half,
-          minY: cy - half,
-          maxY: cy + half,
-          minZ: cz - halfZ,
-          maxZ: cz + halfZ,
-          isTrigger: false,
-          source: 'tilemap',
-        });
+          solids.push({
+            entityId: entity.id,
+            minX: cx - half,
+            maxX: cx + half,
+            minY: cy - half,
+            maxY: cy + half,
+            minZ: cz - halfZ,
+            maxZ: cz + halfZ,
+            isTrigger: false,
+            oneWay: false,
+            slope: 'none',
+            source: 'tilemap',
+          });
+        }
       }
     }
   }
@@ -177,16 +208,19 @@ export function collectSceneColliders(
 }
 
 /**
- * Axis-separated AABB move-and-slide solver for snappy arcade 2D/2.5D/3D movement.
+ * Axis-separated AABB move-and-slide solver with One-Way platforms,
+ * walkable Slopes (left_up / right_up), and groundEntityId tracking.
  */
 export function moveAndSlide(
   scene: Scene,
   entity: EntityNode,
   delta: Vec3,
-  solids: WorldAabb[]
+  solids: WorldAabb[],
+  options: MoveAndSlideOptions = {}
 ): MoveAndSlideResult {
   const pos: Vec3 = [...entity.transform.position];
   const baseBox = getCharacterAabb(scene, entity, pos);
+  const prevMinY = baseBox.minY;
   const offMinX = baseBox.minX - pos[0];
   const offMaxX = baseBox.maxX - pos[0];
   const offMinY = baseBox.minY - pos[1];
@@ -206,17 +240,21 @@ export function moveAndSlide(
     source: 'collider',
   });
 
+  const isSlope = (s: WorldAabb) => Boolean(s.slope && s.slope !== 'none');
+
   let grounded = false;
+  let groundEntityId: string | null = null;
   let hitCeiling = false;
   let hitWallX = false;
   let hitWallZ = false;
   const hitSet = new Set<string>();
 
-  // Move X
+  // Move X (ignore one-way platforms & slopes so actor walks smoothly onto ramps)
   if (delta[0] !== 0) {
     pos[0] += delta[0];
     let box = makeBox(pos);
     for (const solid of solids) {
+      if (solid.oneWay || isSlope(solid)) continue;
       if (aabbIntersects(box, solid)) {
         if (delta[0] > 0) {
           pos[0] = solid.minX - offMaxX;
@@ -230,11 +268,12 @@ export function moveAndSlide(
     }
   }
 
-  // Move Z
+  // Move Z (ignore one-way platforms & slopes)
   if (delta[2] !== 0) {
     pos[2] += delta[2];
     let box = makeBox(pos);
     for (const solid of solids) {
+      if (solid.oneWay || isSlope(solid)) continue;
       if (aabbIntersects(box, solid)) {
         if (delta[2] > 0) {
           pos[2] = solid.minZ - offMaxZ;
@@ -248,15 +287,22 @@ export function moveAndSlide(
     }
   }
 
-  // Move Y
+  // Move Y (handles regular solids + one-way landing)
   if (delta[1] !== 0) {
     pos[1] += delta[1];
     let box = makeBox(pos);
     for (const solid of solids) {
+      if (isSlope(solid)) continue;
+      if (solid.oneWay) {
+        if (options.dropThroughOneWay || delta[1] > 0 || prevMinY < solid.maxY - 0.14) {
+          continue;
+        }
+      }
       if (aabbIntersects(box, solid)) {
         if (delta[1] < 0) {
           pos[1] = solid.maxY - offMinY;
           grounded = true;
+          groundEntityId = solid.entityId;
         } else {
           pos[1] = solid.minY - offMaxY;
           hitCeiling = true;
@@ -267,11 +313,44 @@ export function moveAndSlide(
     }
   } else {
     // Ground probe when vertical delta is 0
-    const probe = makeBox([pos[0], pos[1] - 0.03, pos[2]]);
+    const probe = makeBox([pos[0], pos[1] - 0.04, pos[2]]);
     for (const solid of solids) {
+      if (isSlope(solid)) continue;
+      if (solid.oneWay && (options.dropThroughOneWay || prevMinY < solid.maxY - 0.14)) {
+        continue;
+      }
       if (aabbIntersects(probe, solid)) {
         grounded = true;
+        groundEntityId = solid.entityId;
         break;
+      }
+    }
+  }
+
+  // Resolve Slope / Ramp surfaces smoothly
+  if (delta[1] <= 0.05) {
+    let box = makeBox(pos);
+    for (const solid of solids) {
+      if (!isSlope(solid)) continue;
+      const overlapsXZ =
+        box.maxX > solid.minX + EPS &&
+        box.minX < solid.maxX - EPS &&
+        box.maxZ > solid.minZ + EPS &&
+        box.minZ < solid.maxZ - EPS;
+      if (!overlapsXZ) continue;
+
+      const centerX = (box.minX + box.maxX) * 0.5;
+      const surfaceY = computeSlopeSurfaceY(solid, centerX);
+      if (
+        box.minY <= surfaceY + 0.14 &&
+        box.maxY > solid.minY + EPS &&
+        prevMinY >= solid.minY - 0.35
+      ) {
+        pos[1] = surfaceY - offMinY;
+        grounded = true;
+        groundEntityId = solid.entityId;
+        hitSet.add(solid.entityId);
+        box = makeBox(pos);
       }
     }
   }
@@ -283,6 +362,7 @@ export function moveAndSlide(
       Math.round(pos[2] * 10000) / 10000,
     ],
     grounded,
+    groundEntityId,
     hitCeiling,
     hitWallX,
     hitWallZ,

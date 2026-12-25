@@ -1,13 +1,26 @@
 import * as THREE from 'three';
-import { getBuiltinTileDef, parseTileKey } from '../engine/tilePalette';
+import {
+  computeTileAutoMask,
+  getBuiltinTileDef,
+  getEffectiveTilemapLayers,
+  parseTileKey,
+} from '../engine/tilePalette';
 import { computeFrameUv } from '../engine/voksaPixelImporter';
 import type { TilemapComponent } from '../types/components';
 import type { AssetRecord } from '../types/project';
 import type { TextureCache } from './TextureCache';
 
-const proceduralMaterialCache = new Map<number, THREE.MeshStandardMaterial>();
+const proceduralMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
 
-function createProceduralTileTexture(tileId: number): THREE.CanvasTexture | null {
+/**
+ * Generates a crisp 16x16 pixel-art tile texture with optional 4-bit cardinal autotiling.
+ * autoMask bits: N=1 (above), E=2 (right), S=4 (below), W=8 (left).
+ * Exposed sides (bit=0) get highlights, moss tops, or crisp outer trim!
+ */
+function createProceduralTileTexture(
+  tileId: number,
+  autoMask: number | null
+): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const def = getBuiltinTileDef(tileId);
   const canvas = document.createElement('canvas');
@@ -16,26 +29,23 @@ function createProceduralTileTexture(tileId: number): THREE.CanvasTexture | null
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
+  const hasN = autoMask !== null && (autoMask & 1) !== 0;
+  const hasE = autoMask !== null && (autoMask & 2) !== 0;
+  const hasS = autoMask !== null && (autoMask & 4) !== 0;
+  const hasW = autoMask !== null && (autoMask & 8) !== 0;
+
   ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = def.baseColor;
   ctx.fillRect(0, 0, 16, 16);
 
-  // Subtle pixel bevel border
-  ctx.fillStyle = def.trimColor;
-  ctx.fillRect(0, 15, 16, 1);
-  ctx.fillRect(15, 0, 1, 16);
-  ctx.fillStyle = def.accentColor;
-  ctx.fillRect(0, 0, 16, 1);
-  ctx.fillRect(0, 0, 1, 16);
-
   if (def.pattern === 'stone') {
     ctx.fillStyle = def.accentColor;
-    ctx.fillRect(2, 2, 5, 4);
-    ctx.fillRect(9, 8, 5, 5);
+    ctx.fillRect(2, 3, 5, 4);
+    ctx.fillRect(9, 9, 5, 4);
     ctx.fillStyle = def.trimColor;
     ctx.fillRect(1, 7, 14, 1);
-    ctx.fillRect(8, 1, 1, 6);
-    ctx.fillRect(4, 8, 1, 7);
+    ctx.fillRect(8, 2, 1, 5);
+    ctx.fillRect(4, 8, 1, 6);
   } else if (def.pattern === 'brick') {
     ctx.fillStyle = def.trimColor;
     ctx.fillRect(0, 5, 16, 1);
@@ -52,19 +62,26 @@ function createProceduralTileTexture(tileId: number): THREE.CanvasTexture | null
     ctx.fillRect(2, 2, 12, 12);
     ctx.fillStyle = def.baseColor;
     ctx.fillRect(4, 4, 8, 8);
-    // Corner rivets
     ctx.fillStyle = def.trimColor;
     ctx.fillRect(2, 2, 2, 2);
     ctx.fillRect(12, 2, 2, 2);
     ctx.fillRect(2, 12, 2, 2);
     ctx.fillRect(12, 12, 2, 2);
   } else if (def.pattern === 'moss') {
-    ctx.fillStyle = def.accentColor;
-    ctx.fillRect(0, 0, 16, 5);
-    ctx.fillRect(2, 5, 4, 2);
-    ctx.fillRect(10, 5, 4, 3);
-    ctx.fillStyle = def.trimColor;
-    ctx.fillRect(1, 1, 14, 2);
+    // Only grow lush top moss when exposed to open air above (!hasN)
+    if (!hasN) {
+      ctx.fillStyle = def.accentColor;
+      ctx.fillRect(0, 0, 16, 5);
+      ctx.fillRect(2, 5, 4, 2);
+      ctx.fillRect(10, 5, 4, 3);
+      ctx.fillStyle = def.trimColor;
+      ctx.fillRect(1, 1, 14, 2);
+    } else {
+      // Underground earthy stone beneath moss
+      ctx.fillStyle = def.trimColor;
+      ctx.fillRect(2, 4, 4, 3);
+      ctx.fillRect(10, 10, 4, 3);
+    }
   } else if (def.pattern === 'crate') {
     ctx.fillStyle = def.trimColor;
     ctx.fillRect(1, 1, 14, 14);
@@ -96,6 +113,24 @@ function createProceduralTileTexture(tileId: number): THREE.CanvasTexture | null
     ctx.fillRect(0, 12, 16, 4);
   }
 
+  // Autotile exposed-edge highlights & shadows (seamless connected blocks!)
+  if (!hasN) {
+    ctx.fillStyle = def.pattern === 'moss' ? def.trimColor : def.accentColor;
+    ctx.fillRect(0, 0, 16, 2);
+  }
+  if (!hasW) {
+    ctx.fillStyle = def.accentColor;
+    ctx.fillRect(0, 0, 1, 16);
+  }
+  if (!hasS) {
+    ctx.fillStyle = def.trimColor;
+    ctx.fillRect(0, 14, 16, 2);
+  }
+  if (!hasE) {
+    ctx.fillStyle = def.trimColor;
+    ctx.fillRect(15, 0, 1, 16);
+  }
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.magFilter = THREE.NearestFilter;
   tex.minFilter = THREE.NearestFilter;
@@ -105,19 +140,31 @@ function createProceduralTileTexture(tileId: number): THREE.CanvasTexture | null
   return tex;
 }
 
-function getBuiltinTileMaterial(tileId: number): THREE.MeshStandardMaterial {
-  let mat = proceduralMaterialCache.get(tileId);
+function getBuiltinTileMaterial(
+  tileId: number,
+  autoMask: number | null,
+  opacity: number
+): THREE.MeshStandardMaterial {
+  const opKey = Math.round(Math.max(0.1, Math.min(1, opacity)) * 20);
+  const key = `${tileId}:${autoMask ?? 'raw'}:${opKey}`;
+  let mat = proceduralMaterialCache.get(key);
   if (!mat) {
     const def = getBuiltinTileDef(tileId);
-    const map = createProceduralTileTexture(tileId);
+    const map = createProceduralTileTexture(tileId, autoMask);
+    const transparent = opKey < 20;
     mat = new THREE.MeshStandardMaterial({
       map: map ?? undefined,
       color: map ? '#ffffff' : def.baseColor,
       roughness: def.pattern === 'copper' ? 0.55 : 0.86,
       metalness: def.pattern === 'copper' ? 0.35 : 0.08,
-      emissive: def.pattern === 'crystal' ? new THREE.Color('#134654') : new THREE.Color('#000000'),
+      emissive:
+        def.pattern === 'crystal'
+          ? new THREE.Color('#134654')
+          : new THREE.Color('#000000'),
+      transparent,
+      opacity: opKey / 20,
     });
-    proceduralMaterialCache.set(tileId, mat);
+    proceduralMaterialCache.set(key, mat);
   }
   return mat;
 }
@@ -143,10 +190,20 @@ export class TilemapInstance {
     textureCache: TextureCache
   ): void {
     this.group.visible = comp.enabled;
-    const tileEntries = Object.entries(comp.tiles).sort(([a], [b]) =>
-      a.localeCompare(b)
-    );
-    const sig = `${comp.mode}:${comp.cellSize}:${comp.assetId ?? ''}:${tileEntries.map(([k, v]) => `${k}=${v}`).join('|')}`;
+    const layers = getEffectiveTilemapLayers(comp);
+    const useAutoTile = comp.autoTile !== false;
+
+    const layerSig = layers
+      .map((l) => {
+        const entries = Object.entries(l.tiles)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([k, v]) => `${k}=${v}`)
+          .join(',');
+        return `${l.id}:${l.visible ? 1 : 0}:${l.zOffset}:${l.opacity}:${entries}`;
+      })
+      .join('||');
+
+    const sig = `${comp.mode}:${comp.cellSize}:${comp.assetId ?? ''}:${useAutoTile ? 1 : 0}:${layerSig}`;
     if (sig === this.lastSignature) return;
     this.lastSignature = sig;
 
@@ -157,40 +214,50 @@ export class TilemapInstance {
     const depth = comp.mode === '3d' ? cell : Math.min(0.45, cell * 0.45);
     this.sharedGeom = new THREE.BoxGeometry(cell, cell, depth);
 
-    const customSheet =
-      asset && asset.kind === 'spritesheet' ? asset : null;
+    const customSheet = asset && asset.kind === 'spritesheet' ? asset : null;
 
     if (customSheet) {
-      this.buildWithCustomSheet(version, tileEntries, cell, customSheet, textureCache);
+      this.buildWithCustomSheet(version, layers, cell, customSheet, textureCache);
       return;
     }
 
-    for (const [key, tileId] of tileEntries) {
-      if (!tileId || tileId <= 0) continue;
-      const coords = parseTileKey(key);
-      if (!coords) continue;
-      const [gx, gy, gz] = coords;
-      const mesh = new THREE.Mesh(
-        this.sharedGeom,
-        getBuiltinTileMaterial(tileId)
-      );
-      mesh.position.set(gx * cell, gy * cell, gz * cell);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.userData.entityId = this.entityId;
-      this.group.add(mesh);
+    for (const layer of layers) {
+      if (!layer.visible) continue;
+      for (const [key, tileId] of Object.entries(layer.tiles)) {
+        if (!tileId || tileId <= 0) continue;
+        const coords = parseTileKey(key);
+        if (!coords) continue;
+        const [gx, gy, gz] = coords;
+        const mask = useAutoTile
+          ? computeTileAutoMask(layer.tiles, gx, gy, gz)
+          : null;
+        const mesh = new THREE.Mesh(
+          this.sharedGeom,
+          getBuiltinTileMaterial(tileId, mask, layer.opacity ?? 1)
+        );
+        mesh.position.set(gx * cell, gy * cell, gz * cell + (layer.zOffset || 0));
+        mesh.castShadow = layer.collidable !== false;
+        mesh.receiveShadow = true;
+        mesh.userData.entityId = this.entityId;
+        this.group.add(mesh);
+      }
     }
   }
 
   private buildWithCustomSheet(
     version: number,
-    tileEntries: Array<[string, number]>,
+    layers: ReturnType<typeof getEffectiveTilemapLayers>,
     cell: number,
     sheet: Extract<AssetRecord, { kind: 'spritesheet' }>,
     textureCache: TextureCache
   ): void {
     const uniqueTileIds = Array.from(
-      new Set(tileEntries.map(([, id]) => id).filter((id) => id > 0))
+      new Set(
+        layers
+          .filter((l) => l.visible)
+          .flatMap((l) => Object.values(l.tiles))
+          .filter((id) => id > 0)
+      )
     );
 
     Promise.all(
@@ -217,31 +284,45 @@ export class TilemapInstance {
           loaded.forEach(([, t]) => t.dispose());
           return;
         }
-        const matMap = new Map<number, THREE.MeshStandardMaterial>();
+        const texMap = new Map<number, THREE.Texture>();
         for (const [tileId, tex] of loaded) {
           this.ownedTextures.push(tex);
-          const mat = new THREE.MeshStandardMaterial({
-            map: tex,
-            roughness: 0.85,
-            metalness: 0.05,
-            alphaTest: 0.5,
-          });
-          this.ownedMaterials.push(mat);
-          matMap.set(tileId, mat);
+          texMap.set(tileId, tex);
         }
 
-        for (const [key, tileId] of tileEntries) {
-          const mat = matMap.get(tileId);
-          if (!mat) continue;
-          const coords = parseTileKey(key);
-          if (!coords) continue;
-          const [gx, gy, gz] = coords;
-          const mesh = new THREE.Mesh(this.sharedGeom, mat);
-          mesh.position.set(gx * cell, gy * cell, gz * cell);
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
-          mesh.userData.entityId = this.entityId;
-          this.group.add(mesh);
+        for (const layer of layers) {
+          if (!layer.visible) continue;
+          const layerMats = new Map<number, THREE.MeshStandardMaterial>();
+          for (const [key, tileId] of Object.entries(layer.tiles)) {
+            const tex = texMap.get(tileId);
+            if (!tex) continue;
+            let mat = layerMats.get(tileId);
+            if (!mat) {
+              mat = new THREE.MeshStandardMaterial({
+                map: tex,
+                roughness: 0.85,
+                metalness: 0.05,
+                alphaTest: 0.5,
+                transparent: (layer.opacity ?? 1) < 0.99,
+                opacity: layer.opacity ?? 1,
+              });
+              this.ownedMaterials.push(mat);
+              layerMats.set(tileId, mat);
+            }
+            const coords = parseTileKey(key);
+            if (!coords) continue;
+            const [gx, gy, gz] = coords;
+            const mesh = new THREE.Mesh(this.sharedGeom, mat);
+            mesh.position.set(
+              gx * cell,
+              gy * cell,
+              gz * cell + (layer.zOffset || 0)
+            );
+            mesh.castShadow = layer.collidable !== false;
+            mesh.receiveShadow = true;
+            mesh.userData.entityId = this.entityId;
+            this.group.add(mesh);
+          }
         }
       })
       .catch(() => {

@@ -182,7 +182,69 @@ export function createDefaultComponent(
         cellSize: 1,
         assetId: null,
         autoColliders: true,
+        autoTile: true,
+        activeLayerId: 'layer_terrain',
+        layers: [
+          {
+            id: 'layer_bg',
+            name: 'Background',
+            visible: true,
+            collidable: false,
+            zOffset: -0.55,
+            opacity: 0.72,
+            tiles: {},
+          },
+          {
+            id: 'layer_terrain',
+            name: 'Terrain',
+            visible: true,
+            collidable: true,
+            zOffset: 0,
+            opacity: 1,
+            tiles: {},
+          },
+          {
+            id: 'layer_fg',
+            name: 'Foreground',
+            visible: true,
+            collidable: false,
+            zOffset: 0.55,
+            opacity: 1,
+            tiles: {},
+          },
+        ],
         tiles: {},
+        ...overrides,
+      } as EntityComponent;
+    case 'ParallaxLayer':
+      return {
+        ...base,
+        type: 'ParallaxLayer',
+        preset: 'sanctum_pillars',
+        assetId: null,
+        scrollFactorX: 0.28,
+        scrollFactorY: 0.08,
+        autoScrollX: 0,
+        depthZ: -5.5,
+        width: 34,
+        height: 12,
+        repeatX: 4,
+        tint: '#ffffff',
+        opacity: 0.9,
+        ...overrides,
+      } as EntityComponent;
+    case 'MovingPlatform':
+      return {
+        ...base,
+        type: 'MovingPlatform',
+        waypoints: [
+          [0, 0, 0],
+          [3.5, 0, 0],
+        ],
+        speed: 2.0,
+        pauseMs: 450,
+        mode: 'pingpong',
+        carryPlayer: true,
         ...overrides,
       } as EntityComponent;
     case 'Collider':
@@ -193,6 +255,8 @@ export function createDefaultComponent(
         size: [1, 1, 1],
         offset: [0, 0.5, 0],
         isTrigger: false,
+        oneWay: false,
+        slope: 'none',
         ...overrides,
       } as EntityComponent;
     case 'RigidBody':
@@ -550,6 +614,63 @@ export function createComponentsForPreset(
           destroyOnHit: true,
         }),
       ];
+    case 'movingPlatform':
+      return [
+        createDefaultComponent('MeshRenderer', {
+          source: 'primitive',
+          primitive: 'box',
+          color: '#b95a29',
+          roughness: 0.55,
+          metalness: 0.35,
+        }),
+        createDefaultComponent('Collider', {
+          shape: 'box',
+          size: [1, 1, 1],
+          offset: [0, 0, 0],
+          isTrigger: false,
+          oneWay: true,
+          slope: 'none',
+        }),
+        createDefaultComponent('MovingPlatform', {
+          waypoints: [
+            [0, 0, 0],
+            [3.5, 0, 0],
+          ],
+          speed: 2.0,
+          pauseMs: 450,
+          mode: 'pingpong',
+          carryPlayer: true,
+        }),
+      ];
+    case 'parallax':
+      return [
+        createDefaultComponent('ParallaxLayer', {
+          preset: 'sanctum_pillars',
+          scrollFactorX: 0.25,
+          scrollFactorY: 0.08,
+          depthZ: -5.5,
+          width: 36,
+          height: 12,
+        }),
+      ];
+    case 'slope':
+      return [
+        createDefaultComponent('MeshRenderer', {
+          source: 'primitive',
+          primitive: 'box',
+          color: '#4c5368',
+          roughness: 0.85,
+          metalness: 0.08,
+        }),
+        createDefaultComponent('Collider', {
+          shape: 'box',
+          size: [1, 1, 1],
+          offset: [0, 0, 0],
+          isTrigger: false,
+          oneWay: false,
+          slope: 'right_up',
+        }),
+      ];
     case 'trigger':
       return [
         createDefaultComponent('Collider', {
@@ -879,15 +1000,38 @@ export function executeSceneCommands(
           errors.push(`Entity '${cmd.entityId}' has no Tilemap component.`);
           break;
         }
+
+        // Resolve target tile dictionary (multi-layer or legacy single-layer)
+        let targetTiles = tilemap.tiles;
+        let mirrorToLegacy = true;
+        if (Array.isArray(tilemap.layers) && tilemap.layers.length > 0) {
+          const desiredId = cmd.layerId ?? tilemap.activeLayerId;
+          const layer =
+            (desiredId
+              ? tilemap.layers.find((l) => l.id === desiredId)
+              : undefined) ??
+            tilemap.layers.find((l) => l.collidable) ??
+            tilemap.layers[0];
+          targetTiles = layer.tiles;
+          mirrorToLegacy =
+            layer.id === 'layer_terrain' || layer === tilemap.layers[0];
+        }
+
         for (const cell of cmd.cells) {
           const key = `${Math.trunc(cell.x)},${Math.trunc(cell.y)},${Math.trunc(cell.z ?? 0)}`;
           if (cell.tileId === null) {
-            if (key in tilemap.tiles) {
-              delete tilemap.tiles[key];
+            if (key in targetTiles) {
+              delete targetTiles[key];
+              if (mirrorToLegacy && targetTiles !== tilemap.tiles) {
+                delete tilemap.tiles[key];
+              }
               changed = true;
             }
-          } else if (tilemap.tiles[key] !== cell.tileId) {
-            tilemap.tiles[key] = cell.tileId;
+          } else if (targetTiles[key] !== cell.tileId) {
+            targetTiles[key] = cell.tileId;
+            if (mirrorToLegacy && targetTiles !== tilemap.tiles) {
+              tilemap.tiles[key] = cell.tileId;
+            }
             changed = true;
           }
         }

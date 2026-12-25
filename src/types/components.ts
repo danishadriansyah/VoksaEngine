@@ -6,6 +6,8 @@ export type ComponentType =
   | 'Light'
   | 'Camera'
   | 'Tilemap'
+  | 'ParallaxLayer'
+  | 'MovingPlatform'
   | 'Collider'
   | 'RigidBody'
   | 'CharacterController'
@@ -107,15 +109,65 @@ export interface CameraComponent extends BaseComponent {
   boundsMax?: [number, number];
 }
 
+export interface TilemapLayer {
+  id: string;
+  name: string;
+  visible: boolean;
+  collidable: boolean;
+  zOffset: number;
+  opacity: number;
+  tiles: Record<string, number>;
+}
+
 export interface TilemapComponent extends BaseComponent {
   type: 'Tilemap';
   mode: '2d' | '3d';
   cellSize: number;
   assetId: string | null;
   autoColliders: boolean;
-  /** Map of "x,y,z" -> tile index (1-based palette id) */
+  /** Enable 4-bit cardinal autotiling trim/edge rendering */
+  autoTile?: boolean;
+  /** Active layer id when multi-layer mode is enabled */
+  activeLayerId?: string;
+  /** Optional multi-layer stack (Background / Terrain / Foreground) */
+  layers?: TilemapLayer[];
+  /** Legacy / primary layer map of "x,y,z" -> tile index (1-based palette id) */
   tiles: Record<string, number>;
 }
+
+export type ParallaxPreset =
+  | 'sanctum_pillars'
+  | 'distant_mountains'
+  | 'starfield'
+  | 'dungeon_bricks'
+  | 'custom_texture';
+
+export interface ParallaxLayerComponent extends BaseComponent {
+  type: 'ParallaxLayer';
+  preset: ParallaxPreset;
+  assetId: string | null;
+  scrollFactorX: number;
+  scrollFactorY: number;
+  autoScrollX: number;
+  depthZ: number;
+  width: number;
+  height: number;
+  repeatX: number;
+  tint: string;
+  opacity: number;
+}
+
+export interface MovingPlatformComponent extends BaseComponent {
+  type: 'MovingPlatform';
+  /** Waypoints relative to the entity's starting position */
+  waypoints: Vec3[];
+  speed: number;
+  pauseMs: number;
+  mode: 'pingpong' | 'loop';
+  carryPlayer: boolean;
+}
+
+export type ColliderSlope = 'none' | 'left_up' | 'right_up';
 
 export interface ColliderComponent extends BaseComponent {
   type: 'Collider';
@@ -123,6 +175,10 @@ export interface ColliderComponent extends BaseComponent {
   size: Vec3;
   offset: Vec3;
   isTrigger: boolean;
+  /** Jump through from below, stand solidly on top */
+  oneWay?: boolean;
+  /** Smooth walkable ramp surface for 2D / 2.5D platformers */
+  slope?: ColliderSlope;
 }
 
 export interface RigidBodyComponent extends BaseComponent {
@@ -291,6 +347,8 @@ export type EntityComponent =
   | LightComponent
   | CameraComponent
   | TilemapComponent
+  | ParallaxLayerComponent
+  | MovingPlatformComponent
   | ColliderComponent
   | RigidBodyComponent
   | CharacterControllerComponent

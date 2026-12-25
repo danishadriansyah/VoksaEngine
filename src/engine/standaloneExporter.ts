@@ -355,13 +355,17 @@ function bootGame(sourceProject) {
         const cell = Math.max(0.1, c.cellSize || 1);
         const depth = c.mode === '3d' ? cell : Math.min(0.45, cell * 0.45);
         const geom = new THREE.BoxGeometry(cell, cell, depth);
-        for (const [k, tid] of Object.entries(c.tiles || {})) {
-          const pts = parseTileKey(k); if (!pts || !tid) continue;
-          if (!tileMats.has(tid)) tileMats.set(tid, makeTileMat(tid));
-          const m = new THREE.Mesh(geom, tileMats.get(tid));
-          m.position.set(pts[0] * cell, pts[1] * cell, pts[2] * cell);
-          m.castShadow = true; m.receiveShadow = true;
-          group.add(m);
+        const layers = Array.isArray(c.layers) && c.layers.length > 0 ? c.layers : [{ visible: true, collidable: true, zOffset: 0, opacity: 1, tiles: c.tiles || {} }];
+        for (const layer of layers) {
+          if (!layer.visible) continue;
+          for (const [k, tid] of Object.entries(layer.tiles || {})) {
+            const pts = parseTileKey(k); if (!pts || !tid) continue;
+            if (!tileMats.has(tid)) tileMats.set(tid, makeTileMat(tid));
+            const m = new THREE.Mesh(geom, tileMats.get(tid));
+            m.position.set(pts[0] * cell, pts[1] * cell, pts[2] * cell + (layer.zOffset || 0));
+            m.castShadow = layer.collidable !== false; m.receiveShadow = true;
+            group.add(m);
+          }
         }
       } else if (c.type === 'Light') {
         const l = c.lightType === 'directional' ? new THREE.DirectionalLight(c.color, c.intensity) : c.lightType === 'hemisphere' ? new THREE.HemisphereLight(c.color, '#181a24', c.intensity) : new THREE.PointLight(c.color, c.intensity, c.distance || 12);
@@ -509,16 +513,20 @@ function bootGame(sourceProject) {
       if (col) {
         const [px, py, pz] = ent.transform.position;
         const [sx, sy, sz] = ent.transform.scale.map((v) => Math.abs(v || 1));
-        const b = { id: ent.id, minX: px + col.offset[0] * sx - (col.size[0] * sx) / 2, maxX: px + col.offset[0] * sx + (col.size[0] * sx) / 2, minY: py + col.offset[1] * sy - (col.size[1] * sy) / 2, maxY: py + col.offset[1] * sy + (col.size[1] * sy) / 2, minZ: pz + col.offset[2] * sz - (col.size[2] * sz) / 2, maxZ: pz + col.offset[2] * sz + (col.size[2] * sz) / 2 };
+        const b = { id: ent.id, oneWay: Boolean(col.oneWay), slope: col.slope || 'none', minX: px + col.offset[0] * sx - (col.size[0] * sx) / 2, maxX: px + col.offset[0] * sx + (col.size[0] * sx) / 2, minY: py + col.offset[1] * sy - (col.size[1] * sy) / 2, maxY: py + col.offset[1] * sy + (col.size[1] * sy) / 2, minZ: pz + col.offset[2] * sz - (col.size[2] * sz) / 2, maxZ: pz + col.offset[2] * sz + (col.size[2] * sz) / 2 };
         (col.isTrigger ? triggers : solids).push(b);
       }
       const tm = ent.components.find((c) => c.type === 'Tilemap' && c.enabled && c.autoColliders !== false);
       if (tm) {
         const cell = tm.cellSize || 1, half = cell / 2, hz = tm.mode === '2d' ? Math.max(0.5, half) : half;
-        for (const [k, tid] of Object.entries(tm.tiles || {})) {
-          const pts = parseTileKey(k); if (!pts || !tid) continue;
-          const cx = ent.transform.position[0] + pts[0] * cell, cy = ent.transform.position[1] + pts[1] * cell, cz = ent.transform.position[2] + pts[2] * cell;
-          solids.push({ id: ent.id, minX: cx - half, maxX: cx + half, minY: cy - half, maxY: cy + half, minZ: cz - hz, maxZ: cz + hz });
+        const layers = Array.isArray(tm.layers) && tm.layers.length > 0 ? tm.layers : [{ visible: true, collidable: true, zOffset: 0, tiles: tm.tiles || {} }];
+        for (const layer of layers) {
+          if (!layer.visible || !layer.collidable) continue;
+          for (const [k, tid] of Object.entries(layer.tiles || {})) {
+            const pts = parseTileKey(k); if (!pts || !tid) continue;
+            const cx = ent.transform.position[0] + pts[0] * cell, cy = ent.transform.position[1] + pts[1] * cell, cz = ent.transform.position[2] + pts[2] * cell + (layer.zOffset || 0);
+            solids.push({ id: ent.id, oneWay: false, slope: 'none', minX: cx - half, maxX: cx + half, minY: cy - half, maxY: cy + half, minZ: cz - hz, maxZ: cz + hz });
+          }
         }
       }
     }
@@ -675,11 +683,36 @@ function bootGame(sourceProject) {
       if (!(activeDialogue.node.choices?.length) && (keysPressed.has('Space') || keysPressed.has('KeyE') || keysPressed.has('Enter'))) advanceDialogue();
       else if (keysPressed.has('Escape')) { activeDialogue = null; renderHud(); }
     } else {
+      const platDeltas = new Map();
+      for (const ent of Object.values(sceneData.entities)) {
+        if (!ent.visible) continue;
+        const mp = ent.components.find((c) => c.type === 'MovingPlatform' && c.enabled);
+        if (mp && Array.isArray(mp.waypoints) && mp.waypoints.length >= 2) {
+          const sim = getSim(ent.id);
+          if (!sim.origin) { sim.origin = [...ent.transform.position]; sim.wpIdx = 1; sim.wpDir = 1; sim.wpPause = 0; }
+          if (sim.wpPause > 0) { sim.wpPause = Math.max(0, sim.wpPause - dt * 1000); continue; }
+          const wp = mp.waypoints[sim.wpIdx] || mp.waypoints[0];
+          const tx = sim.origin[0] + wp[0], ty = sim.origin[1] + wp[1], tz = sim.origin[2] + wp[2];
+          const px = ent.transform.position[0], py = ent.transform.position[1], pz = ent.transform.position[2];
+          const d = Math.hypot(tx - px, ty - py, tz - pz), step = Math.max(0.05, mp.speed || 2) * dt;
+          if (d <= step) {
+            ent.transform.position = [tx, ty, tz]; sim.wpPause = mp.pauseMs || 0;
+            if (mp.mode === 'loop') sim.wpIdx = (sim.wpIdx + 1) % mp.waypoints.length;
+            else { sim.wpIdx += sim.wpDir; if (sim.wpIdx >= mp.waypoints.length) { sim.wpDir = -1; sim.wpIdx = Math.max(0, mp.waypoints.length - 2); } else if (sim.wpIdx < 0) { sim.wpDir = 1; sim.wpIdx = Math.min(mp.waypoints.length - 1, 1); } }
+          } else {
+            const k = step / d;
+            ent.transform.position = [px + (tx - px) * k, py + (ty - py) * k, pz + (tz - pz) * k];
+          }
+          if (mp.carryPlayer !== false) platDeltas.set(ent.id, [ent.transform.position[0] - px, ent.transform.position[1] - py, ent.transform.position[2] - pz]);
+        }
+      }
       for (const ent of Object.values(sceneData.entities)) {
         if (!ent.visible) continue;
         const ctrl = ent.components.find((c) => c.type === 'CharacterController' && c.enabled);
         if (ctrl) {
           const sim = getSim(ent.id);
+          const carry = sim.groundId ? platDeltas.get(sim.groundId) : null;
+          if (carry) { ent.transform.position[0] += carry[0]; ent.transform.position[1] += carry[1]; ent.transform.position[2] += carry[2]; }
           const mx = (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0) - (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0);
           const mz = (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0) - (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0);
           if (mx !== 0) sim.dir = mx < 0 ? 'left' : 'right';
@@ -713,13 +746,29 @@ function bootGame(sourceProject) {
             sim.jbuf = jump ? 120 : Math.max(0, sim.jbuf - dt * 1000);
             if (sim.jbuf > 0 && sim.coyote > 0) { sim.vel[1] = ctrl.jumpForce; sim.grounded = false; sim.coyote = 0; sim.jbuf = 0; audio.playSfx('jump'); spawnBurst(ent.id, 10); }
             sim.vel[1] += ctrl.gravity * dt;
+            const prevMinY = b0.minY;
             const dx = (mx * ctrl.moveSpeed + sim.kb[0]) * dt;
             const dz = ctrl.mode === 'thirdperson3d' ? mz * ctrl.moveSpeed * dt : 0;
             const dy = sim.vel[1] * dt;
-            pos[0] += dx; for (const s of solids) if (overlaps(mk(pos), s)) pos[0] = dx > 0 ? s.minX - ox1 : s.maxX - ox0;
-            if (dz !== 0) { pos[2] += dz; for (const s of solids) if (overlaps(mk(pos), s)) pos[2] = dz > 0 ? s.minZ - oz1 : s.maxZ - oz0; }
-            sim.grounded = false;
-            pos[1] += dy; for (const s of solids) if (overlaps(mk(pos), s)) { if (dy < 0) { pos[1] = s.maxY - oy0; sim.grounded = true; sim.vel[1] = 0; } else { pos[1] = s.minY - oy1; sim.vel[1] = 0; } }
+            pos[0] += dx; for (const s of solids) if (!s.oneWay && s.slope === 'none' && overlaps(mk(pos), s)) pos[0] = dx > 0 ? s.minX - ox1 : s.maxX - ox0;
+            if (dz !== 0) { pos[2] += dz; for (const s of solids) if (!s.oneWay && s.slope === 'none' && overlaps(mk(pos), s)) pos[2] = dz > 0 ? s.minZ - oz1 : s.maxZ - oz0; }
+            sim.grounded = false; sim.groundId = null;
+            pos[1] += dy; for (const s of solids) {
+              if (s.slope && s.slope !== 'none') continue;
+              if (s.oneWay && (dy > 0 || prevMinY < s.maxY - 0.14)) continue;
+              if (overlaps(mk(pos), s)) { if (dy < 0) { pos[1] = s.maxY - oy0; sim.grounded = true; sim.groundId = s.id; sim.vel[1] = 0; } else { pos[1] = s.minY - oy1; sim.vel[1] = 0; } }
+            }
+            if (dy <= 0.05) {
+              const bx = mk(pos);
+              for (const s of solids) {
+                if (!s.slope || s.slope === 'none') continue;
+                if (bx.maxX > s.minX + EPS && bx.minX < s.maxX - EPS && bx.maxZ > s.minZ + EPS && bx.minZ < s.maxZ - EPS) {
+                  const t = Math.max(0, Math.min(1, ((bx.minX + bx.maxX) * 0.5 - s.minX) / Math.max(0.001, s.maxX - s.minX)));
+                  const sy = s.slope === 'left_up' ? s.maxY - t * (s.maxY - s.minY) : s.minY + t * (s.maxY - s.minY);
+                  if (bx.minY <= sy + 0.14 && bx.maxY > s.minY + EPS) { pos[1] = sy - oy0; sim.grounded = true; sim.groundId = s.id; sim.vel[1] = 0; }
+                }
+              }
+            }
           }
           ent.transform.position = pos;
           const sp = ent.components.find((c) => c.type === 'SpriteRenderer');

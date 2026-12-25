@@ -34,7 +34,11 @@ import {
   saveAssetToSharedLibrary,
   type SharedLibraryItem,
 } from '../engine/sharedLibrary';
-import { BUILTIN_TILE_PALETTE, parseTileKey } from '../engine/tilePalette';
+import {
+  BUILTIN_TILE_PALETTE,
+  getEffectiveTilemapLayers,
+  parseTileKey,
+} from '../engine/tilePalette';
 import { voksaLiveSync } from '../engine/voksaLiveSync';
 import { importAssetFiles } from '../engine/voksaPixelImporter';
 import { AudioMixer, type RetroSfxName } from '../runtime/AudioMixer';
@@ -712,6 +716,62 @@ export function BottomDock() {
                       ? 'Auto-Collider ON'
                       : 'Collider OFF'}
                   </span>
+
+                  {/* Active Tilemap Layer Switcher + Autotile Badge */}
+                  {(() => {
+                    const tLayers = getEffectiveTilemapLayers(activeTilemapComp);
+                    const curLayerId = activeTilemapComp.activeLayerId ?? tLayers[0]?.id;
+                    return (
+                      <>
+                        <select
+                          value={curLayerId}
+                          onChange={(e) =>
+                            executeCommands(
+                              [
+                                {
+                                  type: 'UPDATE_COMPONENT',
+                                  entityId: activeTilemapEntity.id,
+                                  componentId: activeTilemapComp.id,
+                                  patch: {
+                                    layers: tLayers,
+                                    activeLayerId: e.target.value,
+                                  },
+                                },
+                              ],
+                              'Switched active Tilemap layer.'
+                            )
+                          }
+                          className="bg-[#0d0e13] border border-[#5cd6ed]/60 rounded px-2 py-0.5 font-mono text-[10px] text-[#5cd6ed]"
+                        >
+                          {tLayers.map((l) => (
+                            <option key={l.id} value={l.id}>
+                              Layer: {l.name} ({Object.keys(l.tiles).length})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            executeCommands([
+                              {
+                                type: 'UPDATE_COMPONENT',
+                                entityId: activeTilemapEntity.id,
+                                componentId: activeTilemapComp.id,
+                                patch: { autoTile: activeTilemapComp.autoTile === false },
+                              },
+                            ])
+                          }
+                          className={`px-2 py-0.5 rounded border font-mono text-[10px] cursor-pointer ${
+                            activeTilemapComp.autoTile !== false
+                              ? 'bg-[#004e5a]/50 border-[#5cd6ed] text-[#5cd6ed]'
+                              : 'bg-[#1e1f24] border-[#2f3035] text-[#76767d]'
+                          }`}
+                        >
+                          Autotile {activeTilemapComp.autoTile !== false ? 'ON' : 'OFF'}
+                        </button>
+                      </>
+                    );
+                  })()}
 
                   {Object.keys(activeTilemapComp.tiles).length > 0 && (
                     <button

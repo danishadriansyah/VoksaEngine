@@ -32,6 +32,10 @@ import {
   generateId,
   getActiveScene,
 } from '../engine/commandDispatcher';
+import {
+  getEffectiveTilemapLayers,
+  makeTileKey,
+} from '../engine/tilePalette';
 import { resolveTagFrameRange } from '../engine/voksaPixelImporter';
 import { getParticlePresetDefaults } from '../runtime/ParticleSystem';
 import { useEngineStore } from '../store/useEngineStore';
@@ -62,7 +66,9 @@ const ADDABLE_COMPONENTS: Array<{
   { type: 'MeshRenderer', label: 'Mesh Renderer (Primitive / GLB)', phase: 'P1' },
   { type: 'Light', label: 'Light (Directional / Point / Flicker)', phase: 'P3' },
   { type: 'Camera', label: 'Camera (Follow & Bounds)', phase: 'P2' },
-  { type: 'Tilemap', label: 'Tilemap / 3D GridMap', phase: 'P2' },
+  { type: 'Tilemap', label: 'Tilemap / 3D GridMap (Multi-Layer)', phase: 'P8' },
+  { type: 'ParallaxLayer', label: 'Parallax Background Layer', phase: 'P8' },
+  { type: 'MovingPlatform', label: 'Moving Platform (Waypoints + Carry)', phase: 'P8' },
   { type: 'CharacterController', label: 'Character Controller (WASD/Jump/Atk)', phase: 'P2' },
   { type: 'Health', label: 'Health & Combat Damage / HP', phase: 'P5' },
   { type: 'EnemyAI', label: 'Enemy AI (Patrol / Chase)', phase: 'P5' },
@@ -238,6 +244,10 @@ function componentIcon(type: ComponentType) {
       return <Camera className="w-3.5 h-3.5 text-[#5cd6ed]" />;
     case 'Tilemap':
       return <Grid3X3 className="w-3.5 h-3.5 text-[#4ade80]" />;
+    case 'ParallaxLayer':
+      return <ImageIcon className="w-3.5 h-3.5 text-[#5cd6ed]" />;
+    case 'MovingPlatform':
+      return <Zap className="w-3.5 h-3.5 text-[#e07a42]" />;
     case 'Collider':
     case 'RigidBody':
       return <Target className="w-3.5 h-3.5 text-[#4ade80]" />;
@@ -1811,22 +1821,273 @@ export function InspectorPanel() {
               value={comp.offset}
               onChange={(offset) => patchComponent(comp.id, { offset })}
             />
-            <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={comp.isTrigger}
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={comp.isTrigger}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { isTrigger: e.target.checked })
+                  }
+                  className="accent-[#e07a42]"
+                />
+                <span>Is Trigger</span>
+              </label>
+              <label className="flex items-center gap-1.5 text-[11px] text-[#5cd6ed] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(comp.oneWay)}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { oneWay: e.target.checked })
+                  }
+                  className="accent-[#5cd6ed]"
+                />
+                <span>One-Way Top</span>
+              </label>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#b4b3bc]">Slope / Ramp Mode</span>
+              <select
+                value={comp.slope ?? 'none'}
                 onChange={(e) =>
-                  patchComponent(comp.id, { isTrigger: e.target.checked })
+                  patchComponent(comp.id, { slope: e.target.value })
                 }
-                className="accent-[#e07a42]"
-              />
-              <span>Is Trigger Volume</span>
+                className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+              >
+                <option value="none">Flat Box (None)</option>
+                <option value="right_up">Ramp Up Right (/)</option>
+                <option value="left_up">Ramp Up Left (\)</option>
+              </select>
             </label>
           </div>
         );
 
+      case 'ParallaxLayer': {
+        const texAssets = assetList.filter(
+          (a) => a.kind === 'texture' || a.kind === 'spritesheet'
+        );
+        return (
+          <div className="space-y-2 text-xs">
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#b4b3bc]">Backdrop Preset</span>
+              <select
+                value={comp.preset}
+                onChange={(e) =>
+                  patchComponent(comp.id, { preset: e.target.value })
+                }
+                className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+              >
+                <option value="sanctum_pillars">Sanctum Pillars (HD-2D)</option>
+                <option value="distant_mountains">Distant Mountains</option>
+                <option value="starfield">Pixel Starfield</option>
+                <option value="dungeon_bricks">Dungeon Wall Bricks</option>
+                <option value="custom_texture">Custom Texture Asset</option>
+              </select>
+            </label>
+            {comp.preset === 'custom_texture' && (
+              <label className="block space-y-1">
+                <span className="text-[11px] text-[#b4b3bc]">Texture Asset</span>
+                <select
+                  value={comp.assetId ?? ''}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { assetId: e.target.value || null })
+                  }
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+                >
+                  <option value="">(Select Texture / Sprite)</option>
+                  {texAssets.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-[10px] text-[#b4b3bc]">Scroll Factor X</span>
+                <input
+                  type="number"
+                  step={0.05}
+                  value={comp.scrollFactorX}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      scrollFactorX: parseFloat(e.target.value) || 0,
+                    })
+                  }
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 font-mono text-xs"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-[#b4b3bc]">Auto-Scroll X</span>
+                <input
+                  type="number"
+                  step={0.02}
+                  value={comp.autoScrollX}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      autoScrollX: parseFloat(e.target.value) || 0,
+                    })
+                  }
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 font-mono text-xs"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-[#b4b3bc]">Depth Z</span>
+                <input
+                  type="number"
+                  step={0.5}
+                  value={comp.depthZ}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      depthZ: parseFloat(e.target.value) || -5,
+                    })
+                  }
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 font-mono text-xs"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-[#b4b3bc]">Repeat X</span>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={comp.repeatX}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      repeatX: Math.max(1, parseInt(e.target.value, 10) || 1),
+                    })
+                  }
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 font-mono text-xs"
+                />
+              </label>
+            </div>
+          </div>
+        );
+      }
+
+      case 'MovingPlatform': {
+        const wps = comp.waypoints ?? [
+          [0, 0, 0],
+          [3.5, 0, 0],
+        ];
+        return (
+          <div className="space-y-2 text-xs">
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-[10px] text-[#b4b3bc]">Speed (u/s)</span>
+                <input
+                  type="number"
+                  min={0.2}
+                  step={0.25}
+                  value={comp.speed}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      speed: Math.max(0.1, parseFloat(e.target.value) || 2),
+                    })
+                  }
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 font-mono text-xs"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-[#b4b3bc]">Pause (ms)</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={100}
+                  value={comp.pauseMs}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      pauseMs: Math.max(0, parseInt(e.target.value, 10) || 0),
+                    })
+                  }
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 font-mono text-xs"
+                />
+              </label>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <select
+                value={comp.mode}
+                onChange={(e) => patchComponent(comp.id, { mode: e.target.value })}
+                className="bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-[11px]"
+              >
+                <option value="pingpong">Ping-Pong</option>
+                <option value="loop">Loop</option>
+              </select>
+              <label className="flex items-center gap-1.5 text-[11px] text-[#4ade80] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={comp.carryPlayer !== false}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { carryPlayer: e.target.checked })
+                  }
+                  className="accent-[#4ade80]"
+                />
+                <span>Carry Player</span>
+              </label>
+            </div>
+            <div className="space-y-1.5 border-t border-[#2f3035] pt-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] uppercase tracking-wider text-[#76767d]">
+                  Relative Waypoints ({wps.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    patchComponent(comp.id, {
+                      waypoints: [...wps, [0, 2, 0]],
+                    })
+                  }
+                  className="px-1.5 py-0.5 rounded bg-[#292a2f] hover:bg-[#34343a] text-[10px] text-[#5cd6ed] cursor-pointer"
+                >
+                  + Point
+                </button>
+              </div>
+              {wps.map((wp, idx) => (
+                <div key={idx} className="flex items-center gap-1">
+                  <span className="font-mono text-[10px] text-[#76767d] w-5">
+                    #{idx}
+                  </span>
+                  <div className="flex-1">
+                    <Vec3Row
+                      label=""
+                      value={wp}
+                      onChange={(nextVec) => {
+                        const updated = wps.map((p, i) =>
+                          i === idx ? nextVec : p
+                        );
+                        patchComponent(comp.id, { waypoints: updated });
+                      }}
+                    />
+                  </div>
+                  {wps.length > 2 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patchComponent(comp.id, {
+                          waypoints: wps.filter((_, i) => i !== idx),
+                        })
+                      }
+                      className="p-0.5 text-[#76767d] hover:text-[#f87171] cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      }
+
       case 'Tilemap': {
         const sheetAssets = assetList.filter((a) => a.kind === 'spritesheet');
+        const layers = getEffectiveTilemapLayers(comp);
+        const activeLayerId = comp.activeLayerId ?? layers[0]?.id;
+        const totalCells = layers.reduce(
+          (sum, l) => sum + Object.keys(l.tiles).length,
+          0
+        );
         return (
           <div className="space-y-2.5 text-xs">
             <div className="grid grid-cols-2 gap-2">
@@ -1879,7 +2140,7 @@ export function InspectorPanel() {
               </select>
             </label>
 
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] cursor-pointer">
                 <input
                   type="checkbox"
@@ -1889,11 +2150,120 @@ export function InspectorPanel() {
                   }
                   className="accent-[#e07a42]"
                 />
-                <span>Auto-Generate Colliders</span>
+                <span>Auto-Colliders</span>
               </label>
-              <span className="font-mono text-[10px] text-[#5cd6ed]">
-                {Object.keys(comp.tiles).length} cells
+              <label className="flex items-center gap-1.5 text-[11px] text-[#5cd6ed] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={comp.autoTile !== false}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { autoTile: e.target.checked })
+                  }
+                  className="accent-[#5cd6ed]"
+                />
+                <span>4-Bit Autotile</span>
+              </label>
+              <span className="font-mono text-[10px] text-[#ffb692]">
+                {totalCells} cells
               </span>
+            </div>
+
+            {/* Multi-Layer Tilemap Stack */}
+            <div className="space-y-1.5 border-t border-[#2f3035] pt-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] uppercase tracking-wider text-[#76767d]">
+                  Tilemap Layers ({layers.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const newLayerId = generateId('tlayer');
+                    const nextLayers = [
+                      ...layers,
+                      {
+                        id: newLayerId,
+                        name: `Layer ${layers.length + 1}`,
+                        visible: true,
+                        collidable: false,
+                        zOffset: 0.35 * layers.length,
+                        opacity: 1,
+                        tiles: {},
+                      },
+                    ];
+                    patchComponent(comp.id, {
+                      layers: nextLayers,
+                      activeLayerId: newLayerId,
+                    });
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-[#292a2f] hover:bg-[#34343a] text-[10px] text-[#5cd6ed] cursor-pointer"
+                >
+                  + Layer
+                </button>
+              </div>
+              {layers.map((layer) => {
+                const isActive = layer.id === activeLayerId;
+                return (
+                  <div
+                    key={layer.id}
+                    onClick={() =>
+                      patchComponent(comp.id, {
+                        layers,
+                        activeLayerId: layer.id,
+                      })
+                    }
+                    className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded border text-[11px] cursor-pointer ${
+                      isActive
+                        ? 'bg-[#004e5a]/35 border-[#5cd6ed] text-white'
+                        : 'bg-[#121318] border-[#2f3035] text-[#b4b3bc]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          patchComponent(comp.id, {
+                            layers: layers.map((l) =>
+                              l.id === layer.id ? { ...l, visible: !l.visible } : l
+                            ),
+                          });
+                        }}
+                        title="Toggle Layer Visibility"
+                        className="text-[#5cd6ed] cursor-pointer"
+                      >
+                        <Eye
+                          className={`w-3 h-3 ${layer.visible ? 'opacity-100' : 'opacity-30'}`}
+                        />
+                      </button>
+                      <span className="truncate font-medium">{layer.name}</span>
+                      <span className="font-mono text-[9px] text-[#76767d]">
+                        z:{layer.zOffset} ({Object.keys(layer.tiles).length})
+                      </span>
+                    </div>
+                    <label
+                      onClick={(e) => e.stopPropagation()}
+                      className="flex items-center gap-1 font-mono text-[9px] text-[#4ade80] cursor-pointer shrink-0"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={layer.collidable}
+                        onChange={(e) =>
+                          patchComponent(comp.id, {
+                            layers: layers.map((l) =>
+                              l.id === layer.id
+                                ? { ...l, collidable: e.target.checked }
+                                : l
+                            ),
+                          })
+                        }
+                        className="accent-[#4ade80]"
+                      />
+                      <span>Col</span>
+                    </label>
+                  </div>
+                );
+              })}
+              <span className="sr-only">{makeTileKey(0, 0, 0)}</span>
             </div>
 
             <button
