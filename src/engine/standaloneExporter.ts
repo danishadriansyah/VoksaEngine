@@ -1052,6 +1052,26 @@ function bootGame(sourceProject) {
     shakeCamera: (i = 0.3, d = 220) => triggerShake(i, d),
     hitstop: (ms = 50) => triggerHitstop(ms),
     setTimeScale: (sc) => { timeScale = Math.max(0.05, Math.min(4, Number(sc) || 1)); },
+    data: {
+      getItem: (q) => (project.dataTables?.items || []).find((i) => i.id === q || i.name.toLowerCase() === String(q).toLowerCase()),
+      getQuest: (q) => (project.dataTables?.quests || []).find((x) => x.id === q || x.title.toLowerCase() === String(q).toLowerCase()),
+      rollLoot: (q) => {
+        const lt = (project.dataTables?.lootTables || []).find((t) => t.id === q || t.name.toLowerCase() === String(q).toLowerCase());
+        if (!lt || !lt.entries?.length) return null;
+        const tot = lt.entries.reduce((s, e) => s + Math.max(0, e.weight), 0);
+        let r = Math.random() * tot, pick = lt.entries[lt.entries.length - 1];
+        for (const e of lt.entries) { if (r < e.weight) { pick = e; break; } r -= e.weight; }
+        const item = (project.dataTables?.items || []).find((i) => i.id === pick.itemId);
+        return item ? { item, quantity: pick.minQty || 1 } : null;
+      },
+      completeQuest: (q) => {
+        const qt = (project.dataTables?.quests || []).find((x) => x.id === q || x.title.toLowerCase() === String(q).toLowerCase());
+        if (!qt || qt.completed) return false;
+        qt.completed = true;
+        if (qt.rewardScore) hud.scoreValue += qt.rewardScore;
+        audio.playSfx('checkpoint'); renderHud(); return true;
+      },
+    },
   });
 
   // Compile & start user scripts + playOnStart audio

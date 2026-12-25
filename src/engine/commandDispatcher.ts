@@ -1,3 +1,4 @@
+import { createDefaultDataTables } from './dataTables';
 import { createDefaultDayNightCycle } from './dayNightCycle';
 import type {
   ComponentType,
@@ -1370,6 +1371,17 @@ export function executeSceneCommands(
           };
           changed = true;
         }
+        break;
+      }
+
+      case 'UPDATE_DATA_TABLES': {
+        const baseTables = next.dataTables ?? createDefaultDataTables();
+        next.dataTables = {
+          items: cmd.patch.items ?? baseTables.items,
+          quests: cmd.patch.quests ?? baseTables.quests,
+          lootTables: cmd.patch.lootTables ?? baseTables.lootTables,
+        };
+        changed = true;
         break;
       }
     }

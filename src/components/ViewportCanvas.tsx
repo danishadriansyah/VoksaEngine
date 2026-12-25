@@ -50,15 +50,18 @@ export function ViewportCanvas() {
   const hudEditMode = useEngineStore((s) => s.hudEditMode);
   const debugColliders = useEngineStore((s) => s.debugColliders);
   const showTouchControls = useEngineStore((s) => s.showTouchControls);
+  const profilerOpen = useEngineStore((s) => s.profilerOpen);
   const toggleHudEditMode = useEngineStore((s) => s.toggleHudEditMode);
   const toggleDebugColliders = useEngineStore((s) => s.toggleDebugColliders);
   const toggleTouchControls = useEngineStore((s) => s.toggleTouchControls);
+  const toggleProfiler = useEngineStore((s) => s.toggleProfiler);
   const stepSignal = useEngineStore((s) => s.stepSignal);
   const focusSignal = useEngineStore((s) => s.focusSignal);
   const resetCameraSignal = useEngineStore((s) => s.resetCameraSignal);
   const burstPreviewSignal = useEngineStore((s) => s.burstPreviewSignal);
   const toastMessage = useEngineStore((s) => s.toastMessage);
   const stats = useEngineStore((s) => s.stats);
+  const fpsHistory = useEngineStore((s) => s.fpsHistory);
 
   const selectEntity = useEngineStore((s) => s.selectEntity);
   const setGizmoMode = useEngineStore((s) => s.setGizmoMode);
@@ -488,13 +491,72 @@ export function ViewportCanvas() {
           </div>
         )}
 
-        <div className="flex items-center gap-2.5 bg-[#121318]/90 backdrop-blur border border-[#2f3035] rounded-md px-2.5 py-1 font-mono text-[10px] text-[#b4b3bc] tabular-nums shadow">
+        <button
+          type="button"
+          onClick={toggleProfiler}
+          title="Toggle Performance Profiler Overlay (FPS Graph, Draw Calls, Triangles)"
+          className={`flex items-center gap-2.5 backdrop-blur border rounded-md px-2.5 py-1 font-mono text-[10px] tabular-nums shadow cursor-pointer transition-colors ${
+            profilerOpen
+              ? 'bg-[#004e5a]/90 border-[#5cd6ed] text-white'
+              : 'bg-[#121318]/90 border-[#2f3035] text-[#b4b3bc] hover:border-[#5cd6ed]'
+          }`}
+        >
           <span className="text-[#5cd6ed] font-semibold">{activeScene.cameraMode}</span>
           <span>{stats.fps} FPS</span>
           <span>{stats.entities} ENT</span>
           <span>{stats.drawCalls} DC</span>
-        </div>
+        </button>
       </div>
+
+      {/* Phase 19: Live Performance Profiler Overlay */}
+      {profilerOpen && (
+        <div className="absolute top-12 right-2.5 z-30 w-56 rounded-md bg-[#121318]/95 backdrop-blur border border-[#5cd6ed]/60 p-2.5 shadow-2xl pointer-events-auto space-y-2 font-mono text-[10px]">
+          <div className="flex items-center justify-between">
+            <span className="text-[#5cd6ed] font-bold uppercase tracking-wider">
+              Profiler
+            </span>
+            <span
+              className={
+                stats.fps >= 50
+                  ? 'text-[#4ade80]'
+                  : stats.fps >= 30
+                    ? 'text-[#fbbf24]'
+                    : 'text-[#f87171]'
+              }
+            >
+              {stats.fps} FPS · {(stats.frameMs ?? 16.6).toFixed(1)}ms
+            </span>
+          </div>
+          <svg viewBox="0 0 120 34" className="w-full h-9 bg-[#0d0e13] rounded border border-[#2f3035]">
+            <polyline
+              fill="none"
+              stroke={stats.fps >= 50 ? '#4ade80' : stats.fps >= 30 ? '#fbbf24' : '#f87171'}
+              strokeWidth="1.6"
+              points={fpsHistory
+                .map((v, i) => {
+                  const x = (i / Math.max(1, fpsHistory.length - 1)) * 118 + 1;
+                  const y = 32 - Math.min(1, v / 70) * 30;
+                  return `${x.toFixed(1)},${y.toFixed(1)}`;
+                })
+                .join(' ')}
+            />
+          </svg>
+          <div className="grid grid-cols-3 gap-1 text-center">
+            <div className="bg-[#1a1b20] border border-[#2f3035] rounded py-1">
+              <div className="text-[#ffb692] font-bold">{stats.drawCalls}</div>
+              <div className="text-[8px] text-[#76767d]">DRAWS</div>
+            </div>
+            <div className="bg-[#1a1b20] border border-[#2f3035] rounded py-1">
+              <div className="text-[#5cd6ed] font-bold">{stats.triangles ?? 0}</div>
+              <div className="text-[8px] text-[#76767d]">TRIS</div>
+            </div>
+            <div className="bg-[#1a1b20] border border-[#2f3035] rounded py-1">
+              <div className="text-[#4ade80] font-bold">{stats.entities}</div>
+              <div className="text-[8px] text-[#76767d]">ENTS</div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Bottom-Left Controls Hint */}
       {playState === 'stopped' ? (

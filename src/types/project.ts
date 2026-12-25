@@ -296,6 +296,48 @@ export interface ProjectSettings {
   inputMap?: InputMapConfig;
 }
 
+export interface DataItemRecord {
+  id: string;
+  name: string;
+  icon: InventorySlot['icon'];
+  category: 'consumable' | 'weapon' | 'armor' | 'key' | 'material';
+  rarity: 'common' | 'rare' | 'epic' | 'legendary';
+  value: number;
+  effect: 'heal' | 'score' | 'projectile' | 'none';
+  effectValue: number;
+  description: string;
+}
+
+export interface DataQuestRecord {
+  id: string;
+  title: string;
+  description: string;
+  objective: string;
+  targetCount: number;
+  rewardScore: number;
+  rewardItemId?: string | null;
+  completed?: boolean;
+}
+
+export interface DataLootEntry {
+  itemId: string;
+  weight: number;
+  minQty: number;
+  maxQty: number;
+}
+
+export interface DataLootTableRecord {
+  id: string;
+  name: string;
+  entries: DataLootEntry[];
+}
+
+export interface ProjectDataTables {
+  items: DataItemRecord[];
+  quests: DataQuestRecord[];
+  lootTables: DataLootTableRecord[];
+}
+
 export interface VoksaProject {
   version: 1;
   id: string;
@@ -305,4 +347,6 @@ export interface VoksaProject {
   assets: Record<string, AssetRecord>;
   settings: ProjectSettings;
   hud?: HudConfig;
+  /** Phase 19: Unity ScriptableObject / Godot Resource offline RPG Data Tables */
+  dataTables?: ProjectDataTables;
 }

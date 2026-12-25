@@ -1,5 +1,7 @@
 import type { ParticlePreset } from '../types/components';
 import type {
+  DataItemRecord,
+  DataQuestRecord,
   EntityNode,
   InputActionName,
   InventorySlot,
@@ -44,6 +46,12 @@ export interface ScriptRuntimeContext {
     addItem: (slot: Omit<InventorySlot, 'id'>) => void;
     useSlot: (index: number) => boolean;
     hasItem: (name: string) => boolean;
+  };
+  data: {
+    getItem: (idOrName: string) => DataItemRecord | undefined;
+    getQuest: (idOrTitle: string) => DataQuestRecord | undefined;
+    rollLoot: (lootTableIdOrName: string) => { item: DataItemRecord; quantity: number } | null;
+    completeQuest: (idOrTitle: string) => boolean;
   };
   spawnPrefab: (prefabId: string, position?: Vec3) => EntityNode | null;
   damage: (entityId: string, amount: number) => void;

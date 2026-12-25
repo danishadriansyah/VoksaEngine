@@ -58,7 +58,13 @@ export interface ViewportCallbacks {
   onTransformCommit: (entityId: string, transform: Transform) => void;
   onPaintTiles?: (entityId: string, cells: TilePaintCell[], layerId?: string) => void;
   onRuntimeUiChange?: (ui: RuntimeUiSnapshot | null) => void;
-  onStats?: (stats: { fps: number; entities: number; drawCalls: number }) => void;
+  onStats?: (stats: {
+    fps: number;
+    entities: number;
+    drawCalls: number;
+    triangles: number;
+    frameMs: number;
+  }) => void;
   onLog?: (level: 'info' | 'warn' | 'error', message: string) => void;
 }
 
@@ -1609,10 +1615,13 @@ export class SceneViewportRuntime {
     this.fpsFrames += 1;
     if (this.fpsAccum >= 0.5) {
       const fps = Math.round(this.fpsFrames / this.fpsAccum);
+      const frameMs = Number(((this.fpsAccum / Math.max(1, this.fpsFrames)) * 1000).toFixed(1));
       this.callbacks.onStats?.({
         fps,
         entities: this.entityRecords.size,
         drawCalls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+        frameMs,
       });
       this.fpsAccum = 0;
       this.fpsFrames = 0;

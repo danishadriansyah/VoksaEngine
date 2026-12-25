@@ -1,4 +1,4 @@
-# Voksa Engine `v1.4.0` (Phase 18)
+# Voksa Engine `v1.5.0` (Phase 19)
 
 A desktop-class, Unity & Godot-inspired **2D, 2.5D (HD-2D), and 3D Web Game Engine** built with React 19, TypeScript, Vite 6, Tailwind CSS v4, Zustand, and a zero-React Three.js runtime.
 
@@ -23,11 +23,11 @@ Open `http://localhost:5174` (runs alongside **Voksa Pixel** on port `5173`).
 | `npm run dev` | Start Vite local development server (`:5174`) |
 | `npm run build` | Strict TypeScript check (`tsc --noEmit`) + production bundle (`dist/`) |
 | `npm run preview` | Preview the production build locally |
-| `npm test` | Run Vitest unit test suite (18 files, 83 tests) |
+| `npm test` | Run Vitest unit test suite (19 files, 88 tests) |
 
 ---
 
-## Release & Phase History (`v0.1.0` → `v1.4.0`)
+## Release & Phase History (`v0.1.0` → `v1.5.0`)
 
 | Version | Phase | Highlights |
 | :--- | :--- | :--- |
@@ -48,11 +48,12 @@ Open `http://localhost:5174` (runs alongside **Voksa Pixel** on port `5173`).
 | `v1.1.0` | **Phase 15** | **2D Normal Map HD-2D Dynamic Lighting:** Pure Sobel + Alpha-Silhouette Bevel normal map generator across `VoksaEngine` & `VoksaPixel`, `spritesheet_normal.png` export & Live Sync, linear `THREE.NoColorSpace` normal mapping with `flipX`-aware `normalScale` + frame UV sync, Inspector 1-click **Bake Normal Map** + relief slider, and full Web PWA / PC Desktop export parity |
 | `v1.2.0` | **Phase 16** | **100% Export Runtime Parity & GameFeel Core:** Closed all 5 standalone export gaps (`ParallaxLayer`, GPU `ShaderEffect`, `Animator` State Machine, `EnemyAI` A* Pathfinding & LoS Raycast, Spatial Audio) + Unity Cinemachine / Godot Camera2D Juice (**Screen Shake**, **Deadzone**, **Lookahead**, **Hitstop/TimeScale**, **Scene Fade**) and Platformer Feel (**Dash `[Shift]`** with i-frames, **Variable Jump Height**, configurable **Coyote Time & Jump Buffer**) |
 | `v1.3.0` | **Phase 17** | **Android Capacitor `.apk` Export Kit & Godot-style `InputMap`:** 3-platform Export Center (**Web PWA** / **PC Desktop** / **Android `.apk`**) packaging 100% offline `www/` + Capacitor 7 + orientation/version script + `build-android.bat` + GitHub Actions CI auto-build `.apk` (zero Android Studio needed locally), plus Undo-safe rebindable **`InputMap`** actions across Editor Play Mode, Scripts, and Export |
-| **`v1.4.0`** | **Phase 18** | **3D `.glb` Skeletal Animation, Interactive Animated Tiles & Day-Night Cycle:** `THREE.AnimationMixer` + `SkeletonUtils.clone` with smooth clip crossfading for `.glb`/`.gltf` models, 5 new built-in interactive tiles (**Molten Lava**, **Crystal Water**, **Iron Ladder**, **Bounce Pad**, **Glacier Ice**) with UV animation & dedicated physics, plus dynamic **Day-Night Cycle** (dawn/day/dusk/night sky, ambient, fog & sun arc) with full standalone export parity |
+| `v1.4.0` | **Phase 18** | **3D `.glb` Skeletal Animation, Interactive Animated Tiles & Day-Night Cycle:** `THREE.AnimationMixer` + `SkeletonUtils.clone` with smooth clip crossfading for `.glb`/`.gltf` models, 5 new built-in interactive tiles (**Molten Lava**, **Crystal Water**, **Iron Ladder**, **Bounce Pad**, **Glacier Ice**) with UV animation & dedicated physics, plus dynamic **Day-Night Cycle** (dawn/day/dusk/night sky, ambient, fog & sun arc) with full standalone export parity |
+| **`v1.5.0`** | **Phase 19** | **Offline RPG Data Tables, Multi-Select + Profiler & Manual Normal Paint Layer:** Unity `ScriptableObject`/Godot `Resource` **Data Tables** tab (*Items*, *Quests*, *Loot Tables* + `ctx.data` runtime & export API), Hierarchy **Multi-Select** (`Ctrl/Shift+Click` + atomic bulk Visibility/Delete), clickable live **Performance Profiler Overlay** (FPS sparkline, Draw Calls, Triangles, Frame ms), plus **Manual Normal Map Paint Layer + 9 Directional Brush Swatches** in **Voksa Pixel** |
 
-### Planned Offline-First Roadmap
-- **`v1.5.0` (Phase 19):** Offline Data Tables (`ScriptableObject`/Resource: Items, Quests, Loot), Multi-Select + Performance Profiler Overlay, & Manual Normal Paint Layer in Voksa Pixel.
-- **`v1.6.0+` (Phase 20+):** Continued offline Unity & Godot feature parity (2D/3D Physics Joints, Waypoint Patrol Paths, Cutscene Sequencer, Localization Tables).
+### Planned Offline-First Unity & Godot Roadmap (`v1.6.0+`)
+- **`v1.6.0` (Phase 20):** **Node-Based Visual Scripting** (drag-wire Blueprint/Godot VisualScript canvas) & **Waypoint Path2D/3D** (bezier/linear spline routes for patrols, cameras & cutscenes).
+- **`v1.7.0` (Phase 21):** **2D/3D Physics Constraints & Pushable Crates / Springs**, **Cutscene Sequencer** (camera rail + dialogue + fade cues), & **Offline Localization Tables** (multi-language `EN`/`ID`/`JP` string switcher).
 
 ---
 

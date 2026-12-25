@@ -58,7 +58,9 @@ function getEntityIcon(node: EntityNode) {
 export function HierarchyPanel() {
   const project = useEngineStore((s) => s.runtimeProject ?? s.project);
   const selectedEntityId = useEngineStore((s) => s.selectedEntityId);
+  const selectedEntityIds = useEngineStore((s) => s.selectedEntityIds);
   const selectEntity = useEngineStore((s) => s.selectEntity);
+  const selectEntities = useEngineStore((s) => s.selectEntities);
   const duplicateEntity = useEngineStore((s) => s.duplicateEntity);
   const executeCommands = useEngineStore((s) => s.executeCommands);
 
@@ -134,7 +136,8 @@ export function HierarchyPanel() {
     const node = scene.entities[entityId];
     if (!node || !matchesSubtree(entityId)) return null;
 
-    const isSelected = selectedEntityId === node.id;
+    const isSelected =
+      selectedEntityId === node.id || selectedEntityIds.includes(node.id);
     const hasChildren = node.childIds.length > 0;
     const isCollapsed = Boolean(collapsed[node.id]) && !query;
     const isDropTarget = dropTargetId === node.id;
@@ -162,7 +165,11 @@ export function HierarchyPanel() {
             e.stopPropagation();
             handleDropOnEntity(node.id);
           }}
-          onClick={() => selectEntity(node.id)}
+          onClick={(e) =>
+            selectEntity(node.id, {
+              additive: e.ctrlKey || e.metaKey || e.shiftKey,
+            })
+          }
           onDoubleClick={() => {
             setRenamingId(node.id);
             setRenameDraft(node.name);
@@ -339,7 +346,7 @@ export function HierarchyPanel() {
       </div>
 
       {/* Search */}
-      <div className="p-1.5 border-b border-[#2f3035] shrink-0">
+      <div className="p-1.5 border-b border-[#2f3035] shrink-0 space-y-1.5">
         <div className="relative">
           <Search className="w-3 h-3 text-[#76767d] absolute left-2 top-1/2 -translate-y-1/2" />
           <input
@@ -349,6 +356,52 @@ export function HierarchyPanel() {
             className="w-full bg-[#0d0e13] border border-[#2f3035] focus:border-[#5cd6ed] rounded pl-6 pr-2 py-1 text-[11px] text-[#e3e2e8] placeholder-[#76767d] outline-none"
           />
         </div>
+        {selectedEntityIds.length > 1 && (
+          <div className="flex items-center justify-between gap-1 bg-[#004e5a]/35 border border-[#5cd6ed]/50 rounded px-1.5 py-1 text-[10px]">
+            <span className="font-mono text-[#5cd6ed] font-semibold">
+              {selectedEntityIds.length} selected
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                title="Toggle Visibility for Selected"
+                onClick={() => {
+                  const targets = selectedEntityIds
+                    .map((id) => scene.entities[id])
+                    .filter(Boolean);
+                  const anyVisible = targets.some((t) => t.visible);
+                  executeCommands(
+                    targets.map((t) => ({
+                      type: 'UPDATE_ENTITY' as const,
+                      entityId: t.id,
+                      patch: { visible: !anyVisible },
+                    })),
+                    `Toggled visibility for ${targets.length} entities.`
+                  );
+                }}
+                className="px-1.5 py-0.5 rounded bg-[#1e1f24] hover:bg-[#292a2f] text-[#e3e2e8] cursor-pointer"
+              >
+                Vis
+              </button>
+              <button
+                type="button"
+                title="Delete All Selected (Undo-safe)"
+                onClick={() => {
+                  const ids = selectedEntityIds.filter((id) => scene.entities[id]);
+                  if (ids.length === 0) return;
+                  executeCommands(
+                    ids.map((entityId) => ({ type: 'DELETE_ENTITY' as const, entityId })),
+                    `Deleted ${ids.length} selected entities.`
+                  );
+                  selectEntities([]);
+                }}
+                className="px-1.5 py-0.5 rounded bg-[#3d2022] hover:bg-[#f87171] text-[#f87171] hover:text-[#1a0a00] cursor-pointer"
+              >
+                Del
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Entity Tree */}

@@ -3,6 +3,7 @@ import {
   Box,
   ChevronDown,
   ChevronUp,
+  Database,
   Eraser,
   Film,
   FolderArchive,
@@ -43,6 +44,7 @@ import {
 import { voksaLiveSync } from '../engine/voksaLiveSync';
 import { importAssetFiles } from '../engine/voksaPixelImporter';
 import { AudioMixer, type RetroSfxName } from '../runtime/AudioMixer';
+import { DataTablesDock } from './DataTablesDock';
 import { TimelineEditorDock } from './TimelineEditorDock';
 import { useConsoleStore } from '../store/useConsoleStore';
 import { useEngineStore } from '../store/useEngineStore';
@@ -249,6 +251,19 @@ export function BottomDock() {
           >
             <Film className="w-3.5 h-3.5" />
             <span>Timeline</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setBottomTab('data')}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-t text-[11px] font-medium transition-colors cursor-pointer ${
+              bottomTab === 'data'
+                ? 'bg-[#1a1b20] text-[#ffb692] border-t-2 border-[#e07a42]'
+                : 'text-[#b4b3bc] hover:text-[#e3e2e8]'
+            }`}
+          >
+            <Database className="w-3.5 h-3.5" />
+            <span>Data Tables</span>
           </button>
 
           <button
@@ -1063,6 +1078,8 @@ export function BottomDock() {
       )}
 
       {!dockCollapsed && bottomTab === 'timeline' && <TimelineEditorDock />}
+
+      {!dockCollapsed && bottomTab === 'data' && <DataTablesDock />}
 
       {!dockCollapsed && bottomTab === 'console' && (
         <div className="flex-1 overflow-y-auto p-2 font-mono text-[11px] space-y-1 bg-[#0d0e13]">

@@ -6,6 +6,7 @@ import type {
   EntityPreset,
   HudConfig,
   PostProcessingConfig,
+  ProjectDataTables,
   ProjectSettings,
   Transform,
   VoksaProject,
@@ -132,6 +133,10 @@ export type SceneCommand =
       type: 'UPDATE_PROJECT_SETTINGS';
       name?: string;
       patch?: Partial<ProjectSettings>;
+    }
+  | {
+      type: 'UPDATE_DATA_TABLES';
+      patch: Partial<ProjectDataTables>;
     };
 
 export interface SceneCommandResult {

@@ -21,6 +21,7 @@ export type BottomDockTab =
   | 'assets'
   | 'tilemap'
   | 'timeline'
+  | 'data'
   | 'audio'
   | 'library'
   | 'console';
@@ -42,6 +43,7 @@ interface EngineStoreState {
   past: VoksaProject[];
   future: VoksaProject[];
   selectedEntityId: string | null;
+  selectedEntityIds: string[];
   selectedAssetId: string | null;
   gizmoMode: GizmoMode;
   tileBrush: TileBrushConfig;
@@ -51,6 +53,7 @@ interface EngineStoreState {
   hudEditMode: boolean;
   debugColliders: boolean;
   showTouchControls: boolean;
+  profilerOpen: boolean;
   copiedComponent: EntityComponent | null;
   stepSignal: number;
   focusSignal: number;
@@ -60,13 +63,15 @@ interface EngineStoreState {
   watchedSyncFiles: Array<{ assetId: string; filename: string }>;
   bottomTab: BottomDockTab;
   aiDrawerOpen: boolean;
-  stats: { fps: number; entities: number; drawCalls: number };
+  stats: { fps: number; entities: number; drawCalls: number; triangles?: number; frameMs?: number };
+  fpsHistory: number[];
 
   executeCommands: (commands: SceneCommand[], logLabel?: string) => SceneCommandResult;
   undo: () => void;
   redo: () => void;
   duplicateEntity: (entityId: string) => void;
-  selectEntity: (entityId: string | null) => void;
+  selectEntity: (entityId: string | null, options?: { additive?: boolean }) => void;
+  selectEntities: (entityIds: string[]) => void;
   selectAsset: (assetId: string | null) => void;
   setGizmoMode: (mode: GizmoMode) => void;
   setTileBrush: (patch: Partial<TileBrushConfig>) => void;
@@ -77,9 +82,10 @@ interface EngineStoreState {
   toggleHudEditMode: () => void;
   toggleDebugColliders: () => void;
   toggleTouchControls: () => void;
+  toggleProfiler: () => void;
   setCopiedComponent: (comp: EntityComponent | null) => void;
   toggleAiDrawer: () => void;
-  setStats: (stats: { fps: number; entities: number; drawCalls: number }) => void;
+  setStats: (stats: { fps: number; entities: number; drawCalls: number; triangles?: number; frameMs?: number }) => void;
   triggerFocus: () => void;
   triggerResetCamera: () => void;
   triggerBurstPreview: (entityId: string) => void;
@@ -104,6 +110,7 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
   past: [],
   future: [],
   selectedEntityId: 'ent_hero_sprite',
+  selectedEntityIds: ['ent_hero_sprite'],
   selectedAssetId: null,
   gizmoMode: 'translate',
   tileBrush: {
@@ -118,6 +125,7 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
   hudEditMode: false,
   debugColliders: false,
   showTouchControls: false,
+  profilerOpen: false,
   copiedComponent: null,
   stepSignal: 0,
   focusSignal: 0,
@@ -127,7 +135,8 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
   watchedSyncFiles: [],
   bottomTab: 'assets',
   aiDrawerOpen: false,
-  stats: { fps: 60, entities: 7, drawCalls: 0 },
+  stats: { fps: 60, entities: 7, drawCalls: 0, triangles: 0, frameMs: 16.6 },
+  fpsHistory: [60],
 
   executeCommands: (commands, logLabel) => {
     const state = get();
@@ -250,11 +259,38 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
     get().showToast(`Duplicated ${src.name}`);
   },
 
-  selectEntity: (entityId) =>
-    set({ selectedEntityId: entityId, selectedAssetId: null }),
+  selectEntity: (entityId, options) =>
+    set((s) => {
+      if (!entityId) {
+        return { selectedEntityId: null, selectedEntityIds: [], selectedAssetId: null };
+      }
+      if (options?.additive) {
+        const exists = s.selectedEntityIds.includes(entityId);
+        const nextIds = exists
+          ? s.selectedEntityIds.filter((id) => id !== entityId)
+          : [...s.selectedEntityIds, entityId];
+        return {
+          selectedEntityIds: nextIds,
+          selectedEntityId: nextIds[nextIds.length - 1] ?? null,
+          selectedAssetId: null,
+        };
+      }
+      return {
+        selectedEntityId: entityId,
+        selectedEntityIds: [entityId],
+        selectedAssetId: null,
+      };
+    }),
+
+  selectEntities: (entityIds) =>
+    set({
+      selectedEntityIds: [...entityIds],
+      selectedEntityId: entityIds[entityIds.length - 1] ?? null,
+      selectedAssetId: null,
+    }),
 
   selectAsset: (assetId) =>
-    set({ selectedAssetId: assetId, selectedEntityId: null }),
+    set({ selectedAssetId: assetId, selectedEntityId: null, selectedEntityIds: [] }),
 
   setGizmoMode: (mode) =>
     set((s) => ({
@@ -292,6 +328,8 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
   toggleTouchControls: () =>
     set((s) => ({ showTouchControls: !s.showTouchControls })),
 
+  toggleProfiler: () => set((s) => ({ profilerOpen: !s.profilerOpen })),
+
   setCopiedComponent: (comp) =>
     set({
       copiedComponent: comp
@@ -301,7 +339,11 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
 
   toggleAiDrawer: () => set((s) => ({ aiDrawerOpen: !s.aiDrawerOpen })),
 
-  setStats: (stats) => set({ stats }),
+  setStats: (stats) =>
+    set((s) => ({
+      stats,
+      fpsHistory: [...s.fpsHistory.slice(-31), stats.fps],
+    })),
 
   triggerFocus: () => set((s) => ({ focusSignal: s.focusSignal + 1 })),
 

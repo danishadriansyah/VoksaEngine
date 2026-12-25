@@ -4,6 +4,12 @@ import {
   getActiveScene,
 } from '../engine/commandDispatcher';
 import {
+  findDataItem,
+  findDataQuest,
+  getEffectiveDataTables,
+  rollLootTable,
+} from '../engine/dataTables';
+import {
   isActionDown,
   resolveInputMap,
   wasActionPressed,
@@ -921,6 +927,37 @@ export class GameplayRuntime {
         addItem: (slot) => this.addInventoryItem(project, slot),
         useSlot: (index) => this.useHotbarSlot(project, index),
         hasItem: (name) => this.hasInventoryItem(project, name),
+      },
+      data: {
+        getItem: (idOrName) => findDataItem(project.dataTables, idOrName),
+        getQuest: (idOrTitle) => findDataQuest(project.dataTables, idOrTitle),
+        rollLoot: (lootTableIdOrName) =>
+          rollLootTable(project.dataTables, lootTableIdOrName),
+        completeQuest: (idOrTitle) => {
+          const tables = getEffectiveDataTables(project.dataTables);
+          project.dataTables = tables;
+          const q = findDataQuest(tables, idOrTitle);
+          if (!q || q.completed) return false;
+          q.completed = true;
+          const hud = this.ensureHud(project);
+          if (q.rewardScore > 0) hud.scoreValue += q.rewardScore;
+          if (q.rewardItemId) {
+            const rewardItem = findDataItem(tables, q.rewardItemId);
+            if (rewardItem) {
+              this.addInventoryItem(project, {
+                name: rewardItem.name,
+                icon: rewardItem.icon,
+                count: 1,
+                effect: rewardItem.effect,
+                effectValue: rewardItem.effectValue,
+              });
+            }
+          }
+          this.showStatusToast(`Quest Completed: ${q.title}`);
+          this.hooks.onPlayRetroSfx?.('checkpoint');
+          this.emitUiIfChanged(project);
+          return true;
+        },
       },
       spawnPrefab: (prefabId, pos) =>
         this.spawnPrefab(project, prefabId, pos ?? entity.transform.position),
