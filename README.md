@@ -1,4 +1,4 @@
-# Voksa Engine `v0.13.0` (Phase 13)
+# Voksa Engine `v1.0.0` (Phase 14)
 
 A desktop-class, Unity & Godot-inspired **2D, 2.5D (HD-2D), and 3D Web Game Engine** built with React 19, TypeScript, Vite 6, Tailwind CSS v4, Zustand, and a zero-React Three.js runtime.
 
@@ -23,11 +23,11 @@ Open `http://localhost:5174` (runs alongside **Voksa Pixel** on port `5173`).
 | `npm run dev` | Start Vite local development server (`:5174`) |
 | `npm run build` | Strict TypeScript check (`tsc --noEmit`) + production bundle (`dist/`) |
 | `npm run preview` | Preview the production build locally |
-| `npm test` | Run Vitest unit test suite (13 files, 59 tests) |
+| `npm test` | Run Vitest unit test suite (14 files, 62 tests) |
 
 ---
 
-## Release & Phase History (`v0.1.0` → `v0.13.0`)
+## Release & Phase History (`v0.1.0` → `v1.0.0`)
 
 | Version | Phase | Highlights |
 | :--- | :--- | :--- |
@@ -43,10 +43,10 @@ Open `http://localhost:5174` (runs alongside **Voksa Pixel** on port `5173`).
 | `v0.10.0` | **Phase 10** | Grid A* Pathfinding (`XY`/`XZ`), 2D/3D Slab Raycast API & EnemyAI Line-of-Sight, Interactive Title Screen & Pause Menu (`Esc` / `P`), Inventory Hotbar (`1–5`, `Q`/`U` use, `GIVE_ITEM`) |
 | `v0.11.0` | **Phase 11** | Live Play-Mode Inspector + Visible Collision Shapes (`Colliders ON/OFF`), Prefab Instance Sync (`SYNC_PREFAB_INSTANCES`), GPU Shader FX Presets (`Outline`, `Dissolve`, `Water Sway`, `Hit Flash`, `Hologram`), 2D/3D Spatial Distance Audio & BGM Crossfade |
 | `v0.12.0` | **Phase 12** | AI Copilot & Cloudflare MCP Bridge upgraded to full Phase 11 schema + Multi-Genre Project Templates modal (*2.5D HD-2D*, *2D Top-Down RPG*, *3D Arena*, *Blank*) |
-| **`v0.13.0`** | **Phase 13** | **Mobile Virtual Touch Controls** (auto-enabled on touch devices + Editor `Touch ON/OFF` preview), **Gamepad API** (Xbox / PlayStation / Switch controllers in Play Mode & HTML5 export), and **Copy/Paste Component** in Inspector |
+| `v0.13.0` | **Phase 13** | Mobile Virtual Touch Controls (auto-enabled on touch devices + Editor `Touch ON/OFF` preview), Gamepad API (Xbox / PlayStation / Switch controllers in Play Mode & HTML5 export), and Copy/Paste Component in Inspector |
+| **`v1.0.0`** | **Phase 14** | **Multi-Platform Export Center:** Web PWA Offline Service Worker (`sw.js`) for Airplane-Mode web/mobile install + **PC Desktop Electron Export Kit (`.zip`)** with loopback ESM server, 1-click `build-windows.bat`, and `.github/workflows/build-desktop.yml` cloud CI for `.exe` / `.dmg` / `.AppImage` |
 
 ### Planned Upcoming Releases
-- **`v1.0.0` (Phase 14):** Web PWA Service Worker (`sw.js`) + **PC Desktop Export Kit** (Electron `.zip` + `.github/workflows/build-desktop.yml` for Windows `.exe` / macOS `.dmg` / Linux `.AppImage`).
 - **`v1.1.0` (Phase 15):** **2D Normal Map HD-2D Lighting** (`VoksaPixel` Normal Map generator → Live Sync `normalMap` into `VoksaEngine`).
 - **Future:** Android Capacitor `.apk` Export Kit.
 

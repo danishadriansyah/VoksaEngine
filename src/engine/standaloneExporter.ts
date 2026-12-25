@@ -8,8 +8,75 @@ export interface StandaloneExportOptions {
   showControlsBar?: boolean;
   /** Embed Three.js ESM + GLTFLoader locally inside the .zip (zero CDN, 100% offline). Defaults to true. */
   offlineBundle?: boolean;
-  /** Include PWA manifest.webmanifest for offline/standalone web install. Defaults to true. */
+  /** Include PWA manifest.webmanifest + offline Service Worker (sw.js). Defaults to true. */
   includePwaManifest?: boolean;
+}
+
+export interface DesktopExportOptions {
+  title?: string;
+  appId?: string;
+  windowWidth?: number;
+  windowHeight?: number;
+  startFullscreen?: boolean;
+  showRestartButton?: boolean;
+  showControlsBar?: boolean;
+}
+
+export function generatePwaServiceWorkerJs(
+  project: VoksaProject,
+  offlineBundle = true
+): string {
+  const cacheName = `voksa-${sanitizeZipName(project.name)}-v1`;
+  const precacheFiles = [
+    './',
+    './index.html',
+    './runtime.js',
+    './game-data.js',
+    './manifest.webmanifest',
+    ...(offlineBundle
+      ? [
+          './vendor/three.module.js',
+          './vendor/three.core.js',
+          './vendor/addons/loaders/GLTFLoader.js',
+          './vendor/addons/utils/BufferGeometryUtils.js',
+        ]
+      : []),
+  ];
+
+  return `// Voksa Engine Offline PWA Service Worker
+const CACHE_NAME = ${JSON.stringify(cacheName)};
+const ASSETS = ${JSON.stringify(precacheFiles, null, 2)};
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return;
+  event.respondWith(
+    caches.match(event.request).then((cached) => {
+      if (cached) return cached;
+      return fetch(event.request).then((res) => {
+        if (res && res.status === 200 && res.type === 'basic') {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return res;
+      }).catch(() => caches.match('./index.html'));
+    })
+  );
+});
+`;
 }
 
 export function generatePwaManifestJson(
@@ -175,6 +242,15 @@ export function generateStandaloneIndexHtml(
   </div>
   <script src="./game-data.js"></script>
   <script type="module" src="./runtime.js"></script>
+  ${
+    includeManifest
+      ? `<script>
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => {}); });
+    }
+  </script>`
+      : ''
+  }
 </body>
 </html>
 `;
@@ -1105,6 +1181,7 @@ export async function buildStandaloneHtml5ZipBlob(
 
   if (includeManifest) {
     zip.file('manifest.webmanifest', generatePwaManifestJson(project, options));
+    zip.file('sw.js', generatePwaServiceWorkerJs(project, offline));
   }
 
   if (offline) {
@@ -1147,6 +1224,254 @@ export async function downloadStandaloneHtml5Zip(
   options: StandaloneExportOptions = {}
 ): Promise<string> {
   const { blob, filename } = await buildStandaloneHtml5ZipBlob(project, options);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return filename;
+}
+
+export function generateDesktopElectronMainJs(
+  title: string,
+  width: number,
+  height: number,
+  startFullscreen: boolean
+): string {
+  return `// Voksa Engine — Standalone PC Desktop Shell (Electron)
+const { app, BrowserWindow } = require('electron');
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const APP_DIR = path.join(__dirname, 'app');
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+};
+
+function startLoopbackServer() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const cleanPath = (req.url || '/').split('?')[0];
+      const rel = cleanPath === '/' ? '/index.html' : cleanPath;
+      const safePath = path.normalize(path.join(APP_DIR, rel));
+      if (!safePath.startsWith(APP_DIR) || !fs.existsSync(safePath)) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      const ext = path.extname(safePath).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+      fs.createReadStream(safePath).pipe(res);
+    });
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, port: addr.port });
+    });
+  });
+}
+
+let staticServer = null;
+
+app.whenReady().then(async () => {
+  const started = await startLoopbackServer();
+  staticServer = started.server;
+
+  const win = new BrowserWindow({
+    title: ${JSON.stringify(title)},
+    width: ${Math.max(640, Math.round(width))},
+    height: ${Math.max(480, Math.round(height))},
+    fullscreen: ${Boolean(startFullscreen)},
+    backgroundColor: '#0d0e13',
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  win.setMenuBarVisibility(false);
+  win.webContents.on('before-input-event', (_event, input) => {
+    if (input.type === 'keyDown' && input.key === 'F11') {
+      win.setFullScreen(!win.isFullScreen());
+    }
+  });
+
+  await win.loadURL('http://127.0.0.1:' + started.port + '/index.html');
+});
+
+app.on('window-all-closed', () => {
+  if (staticServer) staticServer.close();
+  if (process.platform !== 'darwin') app.quit();
+});
+`;
+}
+
+export async function buildDesktopElectronZipBlob(
+  project: VoksaProject,
+  options: DesktopExportOptions = {}
+): Promise<{ blob: Blob; filename: string }> {
+  const slug = sanitizeZipName(project.name);
+  const title = options.title?.trim() || project.name || 'Voksa Game';
+  const appId = options.appId?.trim() || `com.voksa.${slug.replace(/[^a-z0-9]/g, '') || 'game'}`;
+  const width = options.windowWidth || 1280;
+  const height = options.windowHeight || 720;
+  const startFullscreen = Boolean(options.startFullscreen);
+
+  const zip = new JSZip();
+  const projectJson = JSON.stringify(project, null, 2);
+
+  // 1. Offline web game inside app/
+  zip.file(
+    'app/index.html',
+    generateStandaloneIndexHtml(project, {
+      title,
+      showRestartButton: options.showRestartButton,
+      showControlsBar: options.showControlsBar,
+      offlineBundle: true,
+      includePwaManifest: false,
+    })
+  );
+  zip.file('app/runtime.js', generateStandaloneRuntimeJs());
+  zip.file('app/game-data.json', projectJson);
+  zip.file('app/game-data.js', `window.__VOKSA_GAME_DATA__ = ${projectJson};\n`);
+
+  const { OFFLINE_THREE_VENDOR_FILES } = await import(
+    'virtual:voksa-offline-three'
+  );
+  for (const [zipPath, source] of Object.entries(OFFLINE_THREE_VENDOR_FILES)) {
+    zip.file(`app/${zipPath}`, source);
+  }
+
+  // 2. Electron Desktop Wrapper + Builder config
+  zip.file(
+    'main.js',
+    generateDesktopElectronMainJs(title, width, height, startFullscreen)
+  );
+  zip.file(
+    'package.json',
+    JSON.stringify(
+      {
+        name: slug.replace(/_/g, '-'),
+        version: '1.0.0',
+        description: `${title} — PC Desktop Game exported from Voksa Engine`,
+        main: 'main.js',
+        scripts: {
+          start: 'electron .',
+          'dist:win': 'electron-builder --win portable nsis',
+          'dist:mac': 'electron-builder --mac dmg',
+          'dist:linux': 'electron-builder --linux AppImage',
+        },
+        devDependencies: {
+          electron: '^34.0.0',
+          'electron-builder': '^25.1.8',
+        },
+        build: {
+          appId,
+          productName: title,
+          directories: { output: 'release' },
+          files: ['main.js', 'app/**/*'],
+          win: { target: ['portable', 'nsis'] },
+          mac: { target: ['dmg'] },
+          linux: { target: ['AppImage'] },
+        },
+      },
+      null,
+      2
+    )
+  );
+
+  // 3. 1-Click Local Build Scripts
+  zip.file(
+    'build-windows.bat',
+    `@echo off\r\necho Installing Electron & building Windows .exe for ${title}...\r\ncall npm install\r\ncall npm run dist:win\r\necho Done! Check the "release" folder for your .exe\r\npause\r\n`
+  );
+  zip.file(
+    'build-mac-linux.sh',
+    `#!/usr/bin/env bash\nset -e\nnpm install\nif [[ "$OSTYPE" == "darwin"* ]]; then\n  npm run dist:mac\nelse\n  npm run dist:linux\nfi\necho "Done! Check the ./release folder."\n`
+  );
+
+  // 4. GitHub Actions Cloud Build Workflow (.exe / .dmg / .AppImage)
+  zip.file(
+    '.github/workflows/build-desktop.yml',
+    `name: Build PC Desktop Executables
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            cmd: npm run dist:win
+            artifact: windows-exe
+          - os: macos-latest
+            cmd: npm run dist:mac
+            artifact: macos-dmg
+          - os: ubuntu-latest
+            cmd: npm run dist:linux
+            artifact: linux-appimage
+    runs-on: \${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: \${{ matrix.cmd }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: \${{ matrix.artifact }}
+          path: release/*
+`
+  );
+
+  zip.file(
+    'README-PC.txt',
+    `Voksa Engine — PC Desktop Export Kit (Windows / macOS / Linux)
+Game: ${title}
+App ID: ${appId}
+Window: ${width}x${height} (Press F11 anytime to toggle Fullscreen)
+
+Option 1 — Build Windows .exe Locally (Requires Node.js 18+):
+1. Unzip this folder.
+2. Double-click build-windows.bat (or run: npm install && npm run dist:win).
+3. Your standalone .exe is generated inside the "release/" folder!
+
+Option 2 — Play Immediately Without Packaging:
+- Run: npm install && npm start
+
+Option 3 — Cloud Build (.exe, .dmg, .AppImage via GitHub Actions):
+- Push this unzipped folder to a GitHub repository.
+- Open the Actions tab -> "Build PC Desktop Executables" -> Download artifacts!
+`
+  );
+
+  const blob = await zip.generateAsync({ type: 'blob' });
+  const filename = `${slug}_pc_desktop.zip`;
+  return { blob, filename };
+}
+
+export async function downloadDesktopElectronZip(
+  project: VoksaProject,
+  options: DesktopExportOptions = {}
+): Promise<string> {
+  const { blob, filename } = await buildDesktopElectronZipBlob(project, options);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
