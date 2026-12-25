@@ -256,6 +256,21 @@ export interface AudioMixerSettings {
   retroSfxEnabled: boolean;
 }
 
+export type InputActionName =
+  | 'moveLeft'
+  | 'moveRight'
+  | 'moveUp'
+  | 'moveDown'
+  | 'jump'
+  | 'dash'
+  | 'attack'
+  | 'fire'
+  | 'interact'
+  | 'useItem'
+  | 'pause';
+
+export type InputMapConfig = Record<InputActionName, string[]>;
+
 export interface ProjectSettings {
   pixelsPerUnit: number;
   gridSnap: boolean;
@@ -266,6 +281,8 @@ export interface ProjectSettings {
   showAxes: boolean;
   gravity: number;
   audioMixer?: AudioMixerSettings;
+  /** Phase 17: Godot-style rebindable InputMap actions */
+  inputMap?: InputMapConfig;
 }
 
 export interface VoksaProject {

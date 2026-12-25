@@ -1,4 +1,4 @@
-# Voksa Engine `v1.2.0` (Phase 16)
+# Voksa Engine `v1.3.0` (Phase 17)
 
 A desktop-class, Unity & Godot-inspired **2D, 2.5D (HD-2D), and 3D Web Game Engine** built with React 19, TypeScript, Vite 6, Tailwind CSS v4, Zustand, and a zero-React Three.js runtime.
 
@@ -23,11 +23,11 @@ Open `http://localhost:5174` (runs alongside **Voksa Pixel** on port `5173`).
 | `npm run dev` | Start Vite local development server (`:5174`) |
 | `npm run build` | Strict TypeScript check (`tsc --noEmit`) + production bundle (`dist/`) |
 | `npm run preview` | Preview the production build locally |
-| `npm test` | Run Vitest unit test suite (16 files, 73 tests) |
+| `npm test` | Run Vitest unit test suite (17 files, 78 tests) |
 
 ---
 
-## Release & Phase History (`v0.1.0` → `v1.2.0`)
+## Release & Phase History (`v0.1.0` → `v1.3.0`)
 
 | Version | Phase | Highlights |
 | :--- | :--- | :--- |
@@ -46,10 +46,10 @@ Open `http://localhost:5174` (runs alongside **Voksa Pixel** on port `5173`).
 | `v0.13.0` | **Phase 13** | Mobile Virtual Touch Controls (auto-enabled on touch devices + Editor `Touch ON/OFF` preview), Gamepad API (Xbox / PlayStation / Switch controllers in Play Mode & HTML5 export), and Copy/Paste Component in Inspector |
 | `v1.0.0` | **Phase 14** | **Multi-Platform Export Center:** Web PWA Offline Service Worker (`sw.js`) for Airplane-Mode web/mobile install + **PC Desktop Electron Export Kit (`.zip`)** with loopback ESM server, 1-click `build-windows.bat`, and `.github/workflows/build-desktop.yml` cloud CI for `.exe` / `.dmg` / `.AppImage` |
 | `v1.1.0` | **Phase 15** | **2D Normal Map HD-2D Dynamic Lighting:** Pure Sobel + Alpha-Silhouette Bevel normal map generator across `VoksaEngine` & `VoksaPixel`, `spritesheet_normal.png` export & Live Sync, linear `THREE.NoColorSpace` normal mapping with `flipX`-aware `normalScale` + frame UV sync, Inspector 1-click **Bake Normal Map** + relief slider, and full Web PWA / PC Desktop export parity |
-| **`v1.2.0`** | **Phase 16** | **100% Export Runtime Parity & GameFeel Core:** Closed all 5 standalone export gaps (`ParallaxLayer`, GPU `ShaderEffect`, `Animator` State Machine, `EnemyAI` A* Pathfinding & LoS Raycast, Spatial Audio) + Unity Cinemachine / Godot Camera2D Juice (**Screen Shake**, **Deadzone**, **Lookahead**, **Hitstop/TimeScale**, **Scene Fade**) and Platformer Feel (**Dash `[Shift]`** with i-frames, **Variable Jump Height**, configurable **Coyote Time & Jump Buffer**) |
+| `v1.2.0` | **Phase 16** | **100% Export Runtime Parity & GameFeel Core:** Closed all 5 standalone export gaps (`ParallaxLayer`, GPU `ShaderEffect`, `Animator` State Machine, `EnemyAI` A* Pathfinding & LoS Raycast, Spatial Audio) + Unity Cinemachine / Godot Camera2D Juice (**Screen Shake**, **Deadzone**, **Lookahead**, **Hitstop/TimeScale**, **Scene Fade**) and Platformer Feel (**Dash `[Shift]`** with i-frames, **Variable Jump Height**, configurable **Coyote Time & Jump Buffer**) |
+| **`v1.3.0`** | **Phase 17** | **Android Capacitor `.apk` Export Kit & Godot-style `InputMap`:** 3-platform Export Center (**Web PWA** / **PC Desktop** / **Android `.apk`**) packaging 100% offline `www/` + Capacitor 7 + orientation/version script + `build-android.bat` + GitHub Actions CI auto-build `.apk` (zero Android Studio needed locally), plus Undo-safe rebindable **`InputMap`** actions across Editor Play Mode, Scripts, and Export |
 
 ### Planned Offline-First Roadmap
-- **`v1.3.0` (Phase 17):** Android Capacitor `.apk` Export Kit (+ GitHub Actions CI auto-build) & Godot-style `InputMap` rebinding.
 - **`v1.4.0` (Phase 18):** `.glb` 3D Skeletal Animation (`AnimationMixer`), Animated & Interactive Tiles (Lava/Water/Ladder/Bounce/Ice), & Day-Night Cycle.
 - **`v1.5.0` (Phase 19):** Offline Data Tables (`ScriptableObject`/Resource: Items, Quests, Loot), Multi-Select + Performance Profiler Overlay, & Manual Normal Paint Layer in Voksa Pixel.
 - **`v1.6.0+` (Phase 20+):** Continued offline Unity & Godot feature parity (2D/3D Physics Joints, Waypoint Patrol Paths, Cutscene Sequencer, Localization Tables).

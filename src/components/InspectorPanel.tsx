@@ -34,6 +34,12 @@ import {
   generateId,
   getActiveScene,
 } from '../engine/commandDispatcher';
+import {
+  DEFAULT_INPUT_MAP,
+  formatKeyCodeLabel,
+  INPUT_ACTION_LIST,
+  resolveInputMap,
+} from '../engine/inputMap';
 import { generateNormalMapDataUrlFromImage } from '../engine/normalMapGenerator';
 import {
   getEffectiveTilemapLayers,
@@ -56,6 +62,7 @@ import type {
 import type {
   DialogueAsset,
   DialogueNode,
+  InputActionName,
   SpritesheetAsset,
   Vec3,
 } from '../types/project';
@@ -317,6 +324,38 @@ export function InspectorPanel() {
   const [pickerSearch, setPickerSearch] = useState('');
   const [selectedAnimFrame, setSelectedAnimFrame] = useState(0);
   const [bakingNormalAssetId, setBakingNormalAssetId] = useState<string | null>(null);
+  const [rebindingAction, setRebindingAction] = useState<InputActionName | null>(null);
+
+  useEffect(() => {
+    if (!rebindingAction) return;
+    const onKey = (ev: KeyboardEvent) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (ev.code === 'Escape' && rebindingAction !== 'pause') {
+        setRebindingAction(null);
+        return;
+      }
+      const curMap = resolveInputMap(project.settings.inputMap);
+      const existing = curMap[rebindingAction];
+      const nextCodes = existing.includes(ev.code)
+        ? existing
+        : [...existing, ev.code];
+      executeCommands([
+        {
+          type: 'UPDATE_PROJECT_SETTINGS',
+          patch: {
+            inputMap: {
+              ...curMap,
+              [rebindingAction]: nextCodes,
+            },
+          },
+        },
+      ]);
+      setRebindingAction(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [rebindingAction, project.settings.inputMap, executeCommands]);
 
   const scene = getActiveScene(project);
   const entity = selectedEntityId ? scene.entities[selectedEntityId] : null;
@@ -1135,6 +1174,91 @@ export function InspectorPanel() {
                   className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 font-mono text-xs text-[#e3e2e8]"
                 />
               </label>
+            </div>
+          </div>
+
+          {/* Phase 17: Godot-style InputMap (Rebindable Actions) */}
+          <div className="border-t border-[#2f3035] pt-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-headline text-[11px] uppercase tracking-wider text-[#5cd6ed]">
+                InputMap (Key Bindings)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setRebindingAction(null);
+                  executeCommands([
+                    {
+                      type: 'UPDATE_PROJECT_SETTINGS',
+                      patch: { inputMap: { ...DEFAULT_INPUT_MAP } },
+                    },
+                  ]);
+                }}
+                className="text-[10px] px-1.5 py-0.5 rounded bg-[#292a2f] hover:bg-[#35373e] border border-[#2f3035] text-[#b4b3bc]"
+              >
+                Reset
+              </button>
+            </div>
+            <div className="space-y-1.5 bg-[#121318] border border-[#2f3035] rounded p-2">
+              {INPUT_ACTION_LIST.map(({ action, label }) => {
+                const resolvedMap = resolveInputMap(project.settings.inputMap);
+                const codes = resolvedMap[action];
+                const listening = rebindingAction === action;
+                return (
+                  <div
+                    key={action}
+                    className="flex items-center justify-between gap-1.5 text-[10px]"
+                  >
+                    <span className="text-[#b4b3bc] shrink-0">{label}</span>
+                    <div className="flex flex-wrap items-center justify-end gap-1">
+                      {codes.map((code) => (
+                        <span
+                          key={code}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#1e1f24] border border-[#2f3035] font-mono text-[9px] text-[#e3e2e8]"
+                        >
+                          {formatKeyCodeLabel(code)}
+                          {codes.length > 1 && (
+                            <button
+                              type="button"
+                              title={`Remove ${code}`}
+                              onClick={() => {
+                                const nextCodes = codes.filter((c) => c !== code);
+                                executeCommands([
+                                  {
+                                    type: 'UPDATE_PROJECT_SETTINGS',
+                                    patch: {
+                                      inputMap: {
+                                        ...resolvedMap,
+                                        [action]: nextCodes,
+                                      },
+                                    },
+                                  },
+                                ]);
+                              }}
+                              className="text-[#76767d] hover:text-[#f87171]"
+                            >
+                              ×
+                            </button>
+                          )}
+                        </span>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRebindingAction(listening ? null : action)
+                        }
+                        className={`px-1.5 py-0.5 rounded font-mono text-[9px] border ${
+                          listening
+                            ? 'bg-[#e07a42] border-[#ffb692] text-[#1a0a00] font-bold animate-pulse'
+                            : 'bg-[#292a2f] border-[#2f3035] text-[#5cd6ed] hover:bg-[#35373e]'
+                        }`}
+                      >
+                        {listening ? 'Press key...' : '+'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 

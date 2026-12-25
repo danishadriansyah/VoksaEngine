@@ -5,14 +5,18 @@ import {
   Globe,
   Monitor,
   Package,
+  Smartphone,
   X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getActiveScene } from '../engine/commandDispatcher';
 import { downloadProjectFile } from '../engine/projectSerializer';
 import {
+  downloadAndroidCapacitorZip,
   downloadDesktopElectronZip,
   downloadStandaloneHtml5Zip,
+  sanitizeAndroidPackageId,
+  type AndroidOrientation,
 } from '../engine/standaloneExporter';
 import { useConsoleStore } from '../store/useConsoleStore';
 import { useEngineStore } from '../store/useEngineStore';
@@ -22,7 +26,7 @@ interface ExportGameModalProps {
   onClose: () => void;
 }
 
-type ExportTarget = 'web' | 'desktop';
+type ExportTarget = 'web' | 'desktop' | 'android';
 
 export function ExportGameModal({ open, onClose }: ExportGameModalProps) {
   const project = useEngineStore((s) => s.project);
@@ -36,12 +40,20 @@ export function ExportGameModal({ open, onClose }: ExportGameModalProps) {
   const [windowWidth, setWindowWidth] = useState(1280);
   const [windowHeight, setWindowHeight] = useState(720);
   const [startFullscreen, setStartFullscreen] = useState(false);
+  const [androidAppId, setAndroidAppId] = useState(() =>
+    sanitizeAndroidPackageId('', project.name)
+  );
+  const [androidOrientation, setAndroidOrientation] =
+    useState<AndroidOrientation>('landscape');
+  const [androidVersionName, setAndroidVersionName] = useState('1.0.0');
+  const [androidVersionCode, setAndroidVersionCode] = useState(1);
   const [exporting, setExporting] = useState(false);
   const [doneFilename, setDoneFilename] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
       setTitle(project.name);
+      setAndroidAppId(sanitizeAndroidPackageId('', project.name));
       setDoneFilename(null);
     }
   }, [open, project.name]);
@@ -56,7 +68,23 @@ export function ExportGameModal({ open, onClose }: ExportGameModalProps) {
     setExporting(true);
     setDoneFilename(null);
     try {
-      if (target === 'desktop') {
+      if (target === 'android') {
+        const filename = await downloadAndroidCapacitorZip(project, {
+          title: title.trim() || project.name,
+          appId: androidAppId,
+          versionName: androidVersionName,
+          versionCode: androidVersionCode,
+          orientation: androidOrientation,
+          showRestartButton: showRestart,
+          showControlsBar: false,
+        });
+        setDoneFilename(filename);
+        log(
+          'info',
+          'Export',
+          `Built Android Capacitor APK Kit "${filename}" (100% offline www/ + build-android.bat + GitHub Actions CI auto-build .apk).`
+        );
+      } else if (target === 'desktop') {
         const filename = await downloadDesktopElectronZip(project, {
           title: title.trim() || project.name,
           windowWidth,
@@ -118,25 +146,25 @@ export function ExportGameModal({ open, onClose }: ExportGameModalProps) {
 
         <div className="p-4 space-y-3 text-xs">
           {/* Target Platform Switcher */}
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
               onClick={() => {
                 setTarget('web');
                 setDoneFilename(null);
               }}
-              className={`rounded-md border p-2.5 text-left transition-colors cursor-pointer ${
+              className={`rounded-md border p-2 text-left transition-colors cursor-pointer ${
                 target === 'web'
                   ? 'bg-[#3d2d25]/70 border-[#e07a42] text-white'
                   : 'bg-[#121318] border-[#2f3035] text-[#b4b3bc] hover:border-[#5cd6ed]'
               }`}
             >
-              <div className="flex items-center gap-1.5 font-semibold">
-                <Globe className="w-3.5 h-3.5 text-[#5cd6ed]" />
-                <span>Web / itch.io / PWA</span>
+              <div className="flex items-center gap-1.5 font-semibold text-[11px]">
+                <Globe className="w-3.5 h-3.5 text-[#5cd6ed] shrink-0" />
+                <span>Web / PWA</span>
               </div>
-              <div className="text-[10px] text-[#76767d] mt-0.5">
-                Offline HTML5 + Service Worker (`sw.js`)
+              <div className="text-[9px] text-[#76767d] mt-0.5">
+                Offline HTML5 + sw.js
               </div>
             </button>
 
@@ -146,18 +174,39 @@ export function ExportGameModal({ open, onClose }: ExportGameModalProps) {
                 setTarget('desktop');
                 setDoneFilename(null);
               }}
-              className={`rounded-md border p-2.5 text-left transition-colors cursor-pointer ${
+              className={`rounded-md border p-2 text-left transition-colors cursor-pointer ${
                 target === 'desktop'
                   ? 'bg-[#3d2d25]/70 border-[#e07a42] text-white'
                   : 'bg-[#121318] border-[#2f3035] text-[#b4b3bc] hover:border-[#5cd6ed]'
               }`}
             >
-              <div className="flex items-center gap-1.5 font-semibold">
-                <Monitor className="w-3.5 h-3.5 text-[#ffb692]" />
-                <span>PC Desktop (.exe / .dmg)</span>
+              <div className="flex items-center gap-1.5 font-semibold text-[11px]">
+                <Monitor className="w-3.5 h-3.5 text-[#ffb692] shrink-0" />
+                <span>PC Desktop</span>
               </div>
-              <div className="text-[10px] text-[#76767d] mt-0.5">
-                Electron Kit + 1-click script & GitHub CI
+              <div className="text-[9px] text-[#76767d] mt-0.5">
+                .exe / .dmg / AppImage
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setTarget('android');
+                setDoneFilename(null);
+              }}
+              className={`rounded-md border p-2 text-left transition-colors cursor-pointer ${
+                target === 'android'
+                  ? 'bg-[#3d2d25]/70 border-[#e07a42] text-white'
+                  : 'bg-[#121318] border-[#2f3035] text-[#b4b3bc] hover:border-[#5cd6ed]'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 font-semibold text-[11px]">
+                <Smartphone className="w-3.5 h-3.5 text-[#4ade80] shrink-0" />
+                <span>Android (.apk)</span>
+              </div>
+              <div className="text-[9px] text-[#76767d] mt-0.5">
+                Capacitor 7 + Cloud CI
               </div>
             </button>
           </div>
@@ -231,7 +280,7 @@ export function ExportGameModal({ open, onClose }: ExportGameModalProps) {
                 </div>
               </div>
             </label>
-          ) : (
+          ) : target === 'desktop' ? (
             <div className="rounded bg-[#121318] border border-[#2f3035] p-2.5 space-y-2 text-[11px]">
               <div className="grid grid-cols-2 gap-2">
                 <label className="space-y-0.5">
@@ -275,6 +324,59 @@ export function ExportGameModal({ open, onClose }: ExportGameModalProps) {
                 and `.github/workflows/build-desktop.yml` for cloud `.exe` / `.dmg` / `.AppImage` builds.
               </p>
             </div>
+          ) : (
+            <div className="rounded bg-[#121318] border border-[#2f3035] p-2.5 space-y-2 text-[11px]">
+              <label className="block space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Android Package ID</span>
+                <input
+                  value={androidAppId}
+                  onChange={(e) => setAndroidAppId(e.target.value)}
+                  placeholder="com.voksa.mygame"
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 font-mono text-xs"
+                />
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-[#76767d]">Orientation</span>
+                  <select
+                    value={androidOrientation}
+                    onChange={(e) =>
+                      setAndroidOrientation(e.target.value as AndroidOrientation)
+                    }
+                    className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-1 text-xs"
+                  >
+                    <option value="landscape">Landscape</option>
+                    <option value="portrait">Portrait</option>
+                    <option value="unspecified">Auto</option>
+                  </select>
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-[#76767d]">Version</span>
+                  <input
+                    value={androidVersionName}
+                    onChange={(e) => setAndroidVersionName(e.target.value)}
+                    className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 font-mono text-xs"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-[#76767d]">Code</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={androidVersionCode}
+                    onChange={(e) =>
+                      setAndroidVersionCode(Math.max(1, parseInt(e.target.value, 10) || 1))
+                    }
+                    className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 font-mono text-xs"
+                  />
+                </label>
+              </div>
+              <p className="text-[10px] text-[#76767d] leading-relaxed">
+                Includes 100% offline `www/` (auto touch controls), Capacitor 7 config,
+                `build-android.bat`, and `.github/workflows/build-android-apk.yml` to build `.apk`
+                in GitHub Actions with zero Android Studio installed locally.
+              </p>
+            </div>
           )}
 
           {doneFilename && (
@@ -295,9 +397,11 @@ export function ExportGameModal({ open, onClose }: ExportGameModalProps) {
               <span>
                 {exporting
                   ? 'Building Package...'
-                  : target === 'desktop'
-                    ? 'Export PC Desktop Kit — Electron (.zip)'
-                    : 'One-Click Export Web / PWA Game (.zip)'}
+                  : target === 'android'
+                    ? 'Export Android APK Kit — Capacitor 7 (.zip)'
+                    : target === 'desktop'
+                      ? 'Export PC Desktop Kit — Electron (.zip)'
+                      : 'One-Click Export Web / PWA Game (.zip)'}
               </span>
             </button>
 

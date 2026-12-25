@@ -3,6 +3,11 @@ import {
   generateId,
   getActiveScene,
 } from '../engine/commandDispatcher';
+import {
+  isActionDown,
+  resolveInputMap,
+  wasActionPressed,
+} from '../engine/inputMap';
 import type {
   AnimationPlayerComponent,
   AnimatorComponent,
@@ -837,12 +842,16 @@ export class GameplayRuntime {
     entity: EntityNode,
     input: RuntimeInputState
   ): ScriptRuntimeContext {
+    const inputMap = resolveInputMap(project.settings.inputMap);
     return {
       entity,
       scene,
       input: {
         isDown: (code) => input.keysDown.has(code),
         wasPressed: (code) => input.keysPressedThisFrame.has(code),
+        isActionDown: (action) => isActionDown(input.keysDown, inputMap, action),
+        wasActionPressed: (action) =>
+          wasActionPressed(input.keysPressedThisFrame, inputMap, action),
       },
       log: (msg) =>
         this.hooks.onLog?.('info', `Script:${entity.name}`, String(msg)),
@@ -1209,12 +1218,13 @@ export class GameplayRuntime {
       return;
     }
 
-    // Pause Menu toggle [Escape / P] when not inside Dialogue
+    const inputMap = resolveInputMap(project.settings.inputMap);
+
+    // Pause Menu toggle [Escape / P or custom pause binding] when not inside Dialogue
     if (
       !this.activeDialogue &&
       (this.gameStatus === 'playing' || this.gameStatus === 'paused') &&
-      (input.keysPressedThisFrame.has('Escape') ||
-        input.keysPressedThisFrame.has('KeyP'))
+      wasActionPressed(input.keysPressedThisFrame, inputMap, 'pause')
     ) {
       this.togglePause(project);
       return;
@@ -1236,7 +1246,7 @@ export class GameplayRuntime {
     // Apply timeScale to simulation dt (keeps UI/fade in real time above)
     dt = dt * this.timeScale;
 
-    // Hotbar quick-select (1-5) & use item (Q / U)
+    // Hotbar quick-select (1-5) & use item (Q / U or custom useItem binding)
     for (let i = 0; i < 5; i++) {
       if (input.keysPressedThisFrame.has(`Digit${i + 1}`)) {
         this.selectHotbarSlot(project, i);
@@ -1244,8 +1254,7 @@ export class GameplayRuntime {
     }
     if (
       !this.activeDialogue &&
-      (input.keysPressedThisFrame.has('KeyQ') ||
-        input.keysPressedThisFrame.has('KeyU'))
+      wasActionPressed(input.keysPressedThisFrame, inputMap, 'useItem')
     ) {
       this.useHotbarSlot(project);
     }
@@ -2002,26 +2011,21 @@ export class GameplayRuntime {
     dt: number
   ): void {
     const sim = this.getSimState(entity.id);
-    const left = input.keysDown.has('KeyA') || input.keysDown.has('ArrowLeft');
-    const right = input.keysDown.has('KeyD') || input.keysDown.has('ArrowRight');
-    const up = input.keysDown.has('KeyW') || input.keysDown.has('ArrowUp');
-    const down = input.keysDown.has('KeyS') || input.keysDown.has('ArrowDown');
+    const inputMap = resolveInputMap(project.settings.inputMap);
+    const left = isActionDown(input.keysDown, inputMap, 'moveLeft');
+    const right = isActionDown(input.keysDown, inputMap, 'moveRight');
+    const up = isActionDown(input.keysDown, inputMap, 'moveUp');
+    const down = isActionDown(input.keysDown, inputMap, 'moveDown');
     const jumpPressed =
-      input.keysPressedThisFrame.has('Space') ||
+      wasActionPressed(input.keysPressedThisFrame, inputMap, 'jump') ||
       (ctrl.mode === 'platformer' &&
-        (input.keysPressedThisFrame.has('KeyW') ||
-          input.keysPressedThisFrame.has('ArrowUp')));
+        wasActionPressed(input.keysPressedThisFrame, inputMap, 'moveUp'));
     const jumpHeld =
-      input.keysDown.has('Space') ||
-      (ctrl.mode === 'platformer' &&
-        (input.keysDown.has('KeyW') || input.keysDown.has('ArrowUp')));
-    const dashPressed =
-      input.keysPressedThisFrame.has('ShiftLeft') ||
-      input.keysPressedThisFrame.has('ShiftRight');
-    const attackPressed =
-      input.keysPressedThisFrame.has('KeyJ') ||
-      input.keysPressedThisFrame.has('Enter');
-    const firePressed = input.keysPressedThisFrame.has('KeyK');
+      isActionDown(input.keysDown, inputMap, 'jump') ||
+      (ctrl.mode === 'platformer' && isActionDown(input.keysDown, inputMap, 'moveUp'));
+    const dashPressed = wasActionPressed(input.keysPressedThisFrame, inputMap, 'dash');
+    const attackPressed = wasActionPressed(input.keysPressedThisFrame, inputMap, 'attack');
+    const firePressed = wasActionPressed(input.keysPressedThisFrame, inputMap, 'fire');
 
     if (sim.dashCooldownMs > 0) {
       sim.dashCooldownMs = Math.max(0, sim.dashCooldownMs - dt * 1000);

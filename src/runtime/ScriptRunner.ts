@@ -1,5 +1,11 @@
 import type { ParticlePreset } from '../types/components';
-import type { EntityNode, InventorySlot, Scene, Vec3 } from '../types/project';
+import type {
+  EntityNode,
+  InputActionName,
+  InventorySlot,
+  Scene,
+  Vec3,
+} from '../types/project';
 import type { RetroSfxName } from './AudioMixer';
 import type { RaycastHit } from './PhysicsSystem';
 
@@ -14,6 +20,8 @@ export interface ScriptRuntimeContext {
   input: {
     isDown: (code: string) => boolean;
     wasPressed: (code: string) => boolean;
+    isActionDown: (action: InputActionName) => boolean;
+    wasActionPressed: (action: InputActionName) => boolean;
   };
   log: (message: string) => void;
   setTag: (tagName: string) => void;

@@ -22,6 +22,18 @@ export interface DesktopExportOptions {
   showControlsBar?: boolean;
 }
 
+export type AndroidOrientation = 'landscape' | 'portrait' | 'unspecified';
+
+export interface AndroidExportOptions {
+  title?: string;
+  appId?: string;
+  versionName?: string;
+  versionCode?: number;
+  orientation?: AndroidOrientation;
+  showRestartButton?: boolean;
+  showControlsBar?: boolean;
+}
+
 export function generatePwaServiceWorkerJs(
   project: VoksaProject,
   offlineBundle = true
@@ -395,6 +407,17 @@ function bootGame(sourceProject) {
   const simStates = new Map();
   const keysDown = new Set();
   const keysPressed = new Set();
+  const DEFAULT_IMAP = {
+    moveLeft: ['KeyA', 'ArrowLeft'], moveRight: ['KeyD', 'ArrowRight'],
+    moveUp: ['KeyW', 'ArrowUp'], moveDown: ['KeyS', 'ArrowDown'],
+    jump: ['Space'], dash: ['ShiftLeft', 'ShiftRight'],
+    attack: ['KeyJ', 'Enter'], fire: ['KeyK'], interact: ['KeyE'],
+    useItem: ['KeyQ', 'KeyU'], pause: ['Escape', 'KeyP'],
+  };
+  const customImap = project.settings?.inputMap || {};
+  const getActionKeys = (name) => (Array.isArray(customImap[name]) && customImap[name].length > 0 ? customImap[name] : DEFAULT_IMAP[name] || []);
+  const actDown = (name) => getActionKeys(name).some((k) => keysDown.has(k));
+  const actPressed = (name) => getActionKeys(name).some((k) => keysPressed.has(k));
   let activeDialogue = null;
   let interactPrompt = null;
   let gameStatus = hud.showTitleScreen ? 'title' : 'playing';
@@ -950,7 +973,12 @@ function bootGame(sourceProject) {
   const makeCtx = (ent) => ({
     entity: ent,
     scene: sceneData,
-    input: { isDown: (code) => keysDown.has(code), wasPressed: (code) => keysPressed.has(code) },
+    input: {
+      isDown: (code) => keysDown.has(code),
+      wasPressed: (code) => keysPressed.has(code),
+      isActionDown: (name) => actDown(name),
+      wasActionPressed: (name) => actPressed(name),
+    },
     log: console.log,
     setTag: (tag) => { const sp = ent.components.find((c) => c.type === 'SpriteRenderer'); if (sp) { sp.activeTag = tag; sp.playing = true; } },
     move: (dx, dy, dz = 0) => { ent.transform.position[0] += dx; ent.transform.position[1] += dy; ent.transform.position[2] += dz; },
@@ -1100,7 +1128,7 @@ function bootGame(sourceProject) {
       if (keysPressed.has('Enter') || keysPressed.has('Space')) { gameStatus = 'playing'; renderHud(); }
       keysPressed.clear(); renderer.render(threeScene, mainCamObj || fallbackCam); return;
     }
-    if (!activeDialogue && (gameStatus === 'playing' || gameStatus === 'paused') && (keysPressed.has('Escape') || keysPressed.has('KeyP'))) {
+    if (!activeDialogue && (gameStatus === 'playing' || gameStatus === 'paused') && actPressed('pause')) {
       gameStatus = gameStatus === 'playing' ? 'paused' : 'playing'; renderHud();
     }
     if (gameStatus !== 'playing') { keysPressed.clear(); renderer.render(threeScene, mainCamObj || fallbackCam); return; }
@@ -1154,12 +1182,12 @@ function bootGame(sourceProject) {
           const sim = getSim(ent.id);
           const carry = sim.groundId ? platDeltas.get(sim.groundId) : null;
           if (carry) { ent.transform.position[0] += carry[0]; ent.transform.position[1] += carry[1]; ent.transform.position[2] += carry[2]; }
-          const mx = (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0) - (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0);
-          const mz = (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0) - (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0);
+          const mx = (actDown('moveRight') ? 1 : 0) - (actDown('moveLeft') ? 1 : 0);
+          const mz = (actDown('moveDown') ? 1 : 0) - (actDown('moveUp') ? 1 : 0);
           if (mx !== 0) sim.dir = mx < 0 ? 'left' : 'right';
-          const jump = keysPressed.has('Space') || (ctrl.mode === 'platformer' && (keysPressed.has('KeyW') || keysPressed.has('ArrowUp')));
-          const jumpHeld = keysDown.has('Space') || (ctrl.mode === 'platformer' && (keysDown.has('KeyW') || keysDown.has('ArrowUp')));
-          const dashPressed = keysPressed.has('ShiftLeft') || keysPressed.has('ShiftRight');
+          const jump = actPressed('jump') || (ctrl.mode === 'platformer' && actPressed('moveUp'));
+          const jumpHeld = actDown('jump') || (ctrl.mode === 'platformer' && actDown('moveUp'));
+          const dashPressed = actPressed('dash');
           sim.dashCd = Math.max(0, (sim.dashCd || 0) - simDt * 1000);
           sim.dashMs = Math.max(0, (sim.dashMs || 0) - simDt * 1000);
           if (ctrl.dashEnabled !== false && dashPressed && sim.dashCd <= 0 && sim.dashMs <= 0) {
@@ -1169,7 +1197,7 @@ function bootGame(sourceProject) {
             else { const l = Math.hypot(mx, mz) || 1; sim.dashDir = mx || mz ? [mx / l, sceneData.cameraMode === '2D' ? -mz / l : 0, sceneData.cameraMode === '2D' ? 0 : mz / l] : [sim.dir === 'left' ? -1 : 1, 0, 0]; }
             audio.playSfx('jump'); spawnBurst(ent.id, 10);
           }
-          const atk = keysPressed.has('KeyJ') || keysPressed.has('KeyK');
+          const atk = actPressed('attack') || actPressed('fire');
           if (atk && sim.atk <= 0) {
             sim.atk = ctrl.attackDurationMs || 260; audio.playSfx('attack'); spawnBurst(ent.id, 12);
             const dxDir = sim.dir === 'left' ? -1 : 1, rng = ctrl.attackRange || 1.45;
@@ -1860,6 +1888,254 @@ export async function downloadDesktopElectronZip(
   options: DesktopExportOptions = {}
 ): Promise<string> {
   const { blob, filename } = await buildDesktopElectronZipBlob(project, options);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return filename;
+}
+
+export function sanitizeAndroidPackageId(raw: string, fallbackSlug: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9.]/g, '')
+    .split('.')
+    .filter(Boolean)
+    .map((seg) => (/^[a-z]/.test(seg) ? seg : `v${seg}`));
+  if (cleaned.length >= 2) return cleaned.join('.');
+  const safeSlug = fallbackSlug.toLowerCase().replace(/[^a-z0-9]/g, '') || 'game';
+  return `com.voksa.${/^[a-z]/.test(safeSlug) ? safeSlug : `g${safeSlug}`}`;
+}
+
+export function generateAndroidCapacitorConfigJson(
+  appId: string,
+  appName: string
+): string {
+  return JSON.stringify(
+    {
+      appId,
+      appName,
+      webDir: 'www',
+      backgroundColor: '#0d0e13',
+      server: {
+        androidScheme: 'https',
+      },
+      android: {
+        backgroundColor: '#0d0e13',
+        allowMixedContent: false,
+      },
+    },
+    null,
+    2
+  );
+}
+
+export function generateAndroidConfigureScript(
+  orientation: AndroidOrientation,
+  versionName: string,
+  versionCode: number
+): string {
+  const androidOrient =
+    orientation === 'landscape'
+      ? 'sensorLandscape'
+      : orientation === 'portrait'
+        ? 'portrait'
+        : 'unspecified';
+  return `// Auto-configures AndroidManifest.xml orientation & build.gradle version after \`cap add android\`
+import fs from 'node:fs';
+import path from 'node:path';
+
+const manifestPath = path.join('android', 'app', 'src', 'main', 'AndroidManifest.xml');
+if (fs.existsSync(manifestPath)) {
+  let xml = fs.readFileSync(manifestPath, 'utf8');
+  if (!xml.includes('android:screenOrientation=')) {
+    xml = xml.replace(
+      /<activity([^>]*MainActivity[^>]*)>/,
+      '<activity$1 android:screenOrientation="${androidOrient}">'
+    );
+    fs.writeFileSync(manifestPath, xml, 'utf8');
+    console.log('[Voksa Android] Applied screenOrientation=${androidOrient}');
+  }
+}
+
+const gradlePath = path.join('android', 'app', 'build.gradle');
+if (fs.existsSync(gradlePath)) {
+  let gradle = fs.readFileSync(gradlePath, 'utf8');
+  gradle = gradle.replace(/versionCode\\s+\\d+/, 'versionCode ${Math.max(1, Math.trunc(versionCode))}');
+  gradle = gradle.replace(/versionName\\s+"[^"]*"/, 'versionName "${versionName.replace(/"/g, '')}"');
+  fs.writeFileSync(gradlePath, gradle, 'utf8');
+  console.log('[Voksa Android] Set versionCode=${Math.max(1, Math.trunc(versionCode))} versionName=${versionName}');
+}
+`;
+}
+
+export async function buildAndroidCapacitorZipBlob(
+  project: VoksaProject,
+  options: AndroidExportOptions = {}
+): Promise<{ blob: Blob; filename: string }> {
+  const slug = sanitizeZipName(project.name);
+  const title = options.title?.trim() || project.name || 'Voksa Game';
+  const appId = sanitizeAndroidPackageId(options.appId ?? '', slug);
+  const versionName = options.versionName?.trim() || '1.0.0';
+  const versionCode = Math.max(1, Math.trunc(options.versionCode ?? 1));
+  const orientation: AndroidOrientation = options.orientation ?? 'landscape';
+
+  const zip = new JSZip();
+  const projectJson = JSON.stringify(project, null, 2);
+
+  // 1. 100% Offline web game bundle inside www/
+  zip.file(
+    'www/index.html',
+    generateStandaloneIndexHtml(project, {
+      title,
+      showRestartButton: options.showRestartButton ?? true,
+      showControlsBar: options.showControlsBar ?? false,
+      offlineBundle: true,
+      includePwaManifest: true,
+    })
+  );
+  zip.file('www/runtime.js', generateStandaloneRuntimeJs());
+  zip.file('www/game-data.json', projectJson);
+  zip.file('www/game-data.js', `window.__VOKSA_GAME_DATA__ = ${projectJson};\n`);
+  zip.file(
+    'www/manifest.webmanifest',
+    generatePwaManifestJson(project, { title })
+  );
+
+  const { OFFLINE_THREE_VENDOR_FILES } = await import(
+    'virtual:voksa-offline-three'
+  );
+  for (const [zipPath, source] of Object.entries(OFFLINE_THREE_VENDOR_FILES)) {
+    zip.file(`www/${zipPath}`, source);
+  }
+
+  // 2. Capacitor 7 Project Manifest + Android Config Script
+  zip.file(
+    'capacitor.config.json',
+    generateAndroidCapacitorConfigJson(appId, title)
+  );
+  zip.file(
+    'scripts/configure-android.mjs',
+    generateAndroidConfigureScript(orientation, versionName, versionCode)
+  );
+  zip.file(
+    'package.json',
+    JSON.stringify(
+      {
+        name: `${slug.replace(/_/g, '-')}-android`,
+        version: versionName,
+        private: true,
+        description: `${title} — Android Mobile Game exported from Voksa Engine`,
+        scripts: {
+          'android:init': 'npx cap add android && node scripts/configure-android.mjs && npx cap sync android',
+          'android:sync': 'node scripts/configure-android.mjs && npx cap sync android',
+          'android:open': 'npx cap open android',
+          'android:apk': 'cd android && ./gradlew assembleDebug',
+          'android:aab': 'cd android && ./gradlew bundleRelease',
+        },
+        dependencies: {
+          '@capacitor/core': '^7.0.0',
+          '@capacitor/android': '^7.0.0',
+        },
+        devDependencies: {
+          '@capacitor/cli': '^7.0.0',
+        },
+      },
+      null,
+      2
+    )
+  );
+
+  // 3. Local 1-Click Build Scripts (Windows / macOS / Linux)
+  zip.file(
+    'build-android.bat',
+    `@echo off\r\necho [Voksa Engine] Building Android Debug .apk for ${title}...\r\ncall npm install\r\nif not exist android (\r\n  call npx cap add android\r\n)\r\nnode scripts\\configure-android.mjs\r\ncall npx cap sync android\r\ncd android\r\ncall gradlew.bat assembleDebug\r\necho.\r\necho Done! Your APK is at: android\\app\\build\\outputs\\apk\\debug\\app-debug.apk\r\npause\r\n`
+  );
+  zip.file(
+    'build-android.sh',
+    `#!/usr/bin/env bash\nset -e\nnpm install\nif [ ! -d "android" ]; then\n  npx cap add android\nfi\nnode scripts/configure-android.mjs\nnpx cap sync android\ncd android\nchmod +x gradlew\n./gradlew assembleDebug\necho "Done! APK: android/app/build/outputs/apk/debug/app-debug.apk"\n`
+  );
+
+  // 4. GitHub Actions Zero-Local-SDK Cloud APK Builder!
+  zip.file(
+    '.github/workflows/build-android-apk.yml',
+    `name: Build Android APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - name: Install Capacitor & Generate Android Project
+        run: |
+          npm install
+          npx cap add android
+          node scripts/configure-android.mjs
+          npx cap sync android
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - name: Upload Installable APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${slug}-android-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+`
+  );
+
+  zip.file(
+    'README-ANDROID.txt',
+    `Voksa Engine — Android Mobile Export Kit (Capacitor 7 -> .apk / .aab)
+Game: ${title}
+Package ID: ${appId}
+Version: ${versionName} (code ${versionCode})
+Orientation: ${orientation}
+
+Option 1 — Zero Android Studio (GitHub Actions Cloud APK Build — Recommended):
+1. Unzip this folder and push it to a GitHub repository.
+2. Open the "Actions" tab -> "Build Android APK" -> wait ~2 minutes.
+3. Download the "${slug}-android-apk" artifact -> install app-debug.apk on your Android phone!
+
+Option 2 — Build Locally on PC (Requires Node.js 20+, JDK 21, and Android SDK):
+1. Unzip this folder.
+2. Windows: double-click build-android.bat
+   macOS/Linux: chmod +x build-android.sh && ./build-android.sh
+3. Grab your APK from: android/app/build/outputs/apk/debug/app-debug.apk
+
+Option 3 — Open in Android Studio (for Play Store signed .aab):
+- Run: npm install && npm run android:init && npm run android:open
+`
+  );
+
+  const blob = await zip.generateAsync({ type: 'blob' });
+  const filename = `${slug}_android_apk_kit.zip`;
+  return { blob, filename };
+}
+
+export async function downloadAndroidCapacitorZip(
+  project: VoksaProject,
+  options: AndroidExportOptions = {}
+): Promise<string> {
+  const { blob, filename } = await buildAndroidCapacitorZipBlob(project, options);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
