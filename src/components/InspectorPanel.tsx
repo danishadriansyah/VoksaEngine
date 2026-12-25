@@ -1985,6 +1985,77 @@ export function InspectorPanel() {
                       </label>
                     </div>
                   )}
+
+                  {/* Phase 16: Cinemachine / Camera2D Juice */}
+                  <div className="border-t border-[#2f3035] pt-2 space-y-2">
+                    <div className="font-headline text-[10px] font-semibold uppercase tracking-wider text-[#5cd6ed]">
+                      Camera Juice & Deadzone
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 font-mono text-[10px]">
+                      <label className="space-y-0.5">
+                        <span className="text-[#76767d]">Deadzone X</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.2}
+                          value={comp.deadzone?.[0] ?? 0}
+                          onChange={(e) =>
+                            patchComponent(comp.id, {
+                              deadzone: [
+                                Math.max(0, parseFloat(e.target.value) || 0),
+                                comp.deadzone?.[1] ?? 0,
+                              ],
+                            })
+                          }
+                          className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[#76767d]">Deadzone Y</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.2}
+                          value={comp.deadzone?.[1] ?? 0}
+                          onChange={(e) =>
+                            patchComponent(comp.id, {
+                              deadzone: [
+                                comp.deadzone?.[0] ?? 0,
+                                Math.max(0, parseFloat(e.target.value) || 0),
+                              ],
+                            })
+                          }
+                          className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[#76767d]">Lookahead X</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.2}
+                          value={comp.lookaheadX ?? 0.7}
+                          onChange={(e) =>
+                            patchComponent(comp.id, {
+                              lookaheadX: Math.max(0, parseFloat(e.target.value) || 0),
+                            })
+                          }
+                          className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1"
+                        />
+                      </label>
+                    </div>
+                    <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={comp.shakeOnDamage !== false}
+                        onChange={(e) =>
+                          patchComponent(comp.id, { shakeOnDamage: e.target.checked })
+                        }
+                        className="accent-[#e07a42]"
+                      />
+                      <span>Auto Screen Shake on Combat Hit</span>
+                    </label>
+                  </div>
                 </>
               )}
             </div>
@@ -2613,6 +2684,124 @@ export function InspectorPanel() {
                     ))}
                 </select>
               </label>
+            </div>
+
+            {/* Phase 16: Platformer GameFeel & Dash */}
+            <div className="border-t border-[#2f3035] pt-2 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-headline text-[10px] font-semibold uppercase tracking-wider text-[#5cd6ed]">
+                  GameFeel & Dash [Shift]
+                </span>
+                <label className="flex items-center gap-1 text-[10px] text-[#b4b3bc] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={comp.dashEnabled !== false}
+                    onChange={(e) =>
+                      patchComponent(comp.id, { dashEnabled: e.target.checked })
+                    }
+                    className="accent-[#e07a42]"
+                  />
+                  <span>Dash</span>
+                </label>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 font-mono text-[10px]">
+                <label className="space-y-0.5">
+                  <span className="text-[#76767d]">Coyote ms</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={20}
+                    value={comp.coyoteTimeMs ?? 120}
+                    onChange={(e) =>
+                      patchComponent(comp.id, {
+                        coyoteTimeMs: Math.max(0, parseInt(e.target.value, 10) || 0),
+                      })
+                    }
+                    className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[#76767d]">Jump Buf</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={20}
+                    value={comp.jumpBufferMs ?? 120}
+                    onChange={(e) =>
+                      patchComponent(comp.id, {
+                        jumpBufferMs: Math.max(0, parseInt(e.target.value, 10) || 0),
+                      })
+                    }
+                    className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[#76767d]">Jump Cut</span>
+                  <input
+                    type="number"
+                    min={0.15}
+                    max={1}
+                    step={0.05}
+                    value={comp.variableJumpCut ?? 0.5}
+                    onChange={(e) =>
+                      patchComponent(comp.id, {
+                        variableJumpCut: Math.max(
+                          0.15,
+                          Math.min(1, parseFloat(e.target.value) || 0.5)
+                        ),
+                      })
+                    }
+                    className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 font-mono text-[10px]">
+                <label className="space-y-0.5">
+                  <span className="text-[#76767d]">Dash Spd</span>
+                  <input
+                    type="number"
+                    min={2}
+                    step={0.5}
+                    value={comp.dashSpeed ?? 13.5}
+                    onChange={(e) =>
+                      patchComponent(comp.id, {
+                        dashSpeed: Math.max(2, parseFloat(e.target.value) || 13.5),
+                      })
+                    }
+                    className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[#76767d]">Dash CD</span>
+                  <input
+                    type="number"
+                    min={100}
+                    step={50}
+                    value={comp.dashCooldownMs ?? 650}
+                    onChange={(e) =>
+                      patchComponent(comp.id, {
+                        dashCooldownMs: Math.max(100, parseInt(e.target.value, 10) || 650),
+                      })
+                    }
+                    className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[#76767d]">Hitstop ms</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={10}
+                    value={comp.hitstopOnHitMs ?? 45}
+                    onChange={(e) =>
+                      patchComponent(comp.id, {
+                        hitstopOnHitMs: Math.max(0, parseInt(e.target.value, 10) || 0),
+                      })
+                    }
+                    className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1"
+                  />
+                </label>
+              </div>
             </div>
           </div>
         );
@@ -3262,6 +3451,8 @@ export function InspectorPanel() {
                     <option value="START_DIALOGUE">Start Dialogue (ID)</option>
                     <option value="PLAY_SFX">Play Retro SFX</option>
                     <option value="PLAY_AUDIO">Play Audio Clip</option>
+                    <option value="SHAKE_CAMERA">Shake Camera (intensity,ms)</option>
+                    <option value="HITSTOP">Hitstop Freeze (ms)</option>
                     <option value="DESTROY_ENTITY">Hide / Destroy</option>
                   </select>
 

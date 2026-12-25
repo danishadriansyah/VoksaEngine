@@ -184,6 +184,9 @@ export function createDefaultComponent(
         useBounds: false,
         boundsMin: [-12, -4],
         boundsMax: [12, 10],
+        deadzone: [0, 0],
+        lookaheadX: 0.7,
+        shakeOnDamage: true,
         ...overrides,
       } as EntityComponent;
     case 'Tilemap':
@@ -299,6 +302,14 @@ export function createDefaultComponent(
         jumpTag: 'jump',
         attackTag: 'attack',
         autoFlipX: true,
+        coyoteTimeMs: 120,
+        jumpBufferMs: 120,
+        variableJumpCut: 0.5,
+        dashEnabled: true,
+        dashSpeed: 13.5,
+        dashDurationMs: 150,
+        dashCooldownMs: 650,
+        hitstopOnHitMs: 45,
         ...overrides,
       } as EntityComponent;
     case 'Health':

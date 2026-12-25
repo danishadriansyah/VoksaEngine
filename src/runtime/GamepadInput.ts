@@ -28,6 +28,7 @@ export function mapGamepadToVirtualKeys(
   if (btn(1)) keys.add('KeyK'); // B / Circle -> Bolt
   if (btn(3)) keys.add('KeyE'); // Y / Triangle -> Interact / Talk
   if (btn(4) || btn(5)) keys.add('KeyQ'); // LB / RB -> Use Hotbar Item
+  if (btn(6) || btn(7)) keys.add('ShiftLeft'); // LT / RT -> Dash
   if (btn(9)) keys.add('Escape'); // Start / Options -> Pause Menu
 
   return keys;

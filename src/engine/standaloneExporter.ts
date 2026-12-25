@@ -198,6 +198,7 @@ export function generateStandaloneIndexHtml(
 <body>
   <div id="stage"></div>
   <div id="vignette"></div>
+  <div id="scene-fade" style="position:fixed;inset:0;background:#0d0e13;opacity:0;pointer-events:none;z-index:45;transition:opacity 0.22s ease;"></div>
   <div id="gameover">
     <div id="gameover-card">
       <div id="gameover-title"></div>
@@ -219,6 +220,7 @@ export function generateStandaloneIndexHtml(
         <button class="tbtn" data-key="KeyA" type="button">◀</button><button class="tbtn" data-key="KeyS" type="button">▼</button><button class="tbtn" data-key="KeyD" type="button">▶</button>
       </div>
       <div class="touch-act">
+        <button class="tbtn round" data-key="ShiftLeft" type="button">DASH</button>
         <button class="tbtn round" data-key="KeyE" type="button">ACT</button>
         <button class="tbtn round" data-key="KeyK" type="button">BOLT</button>
         <button class="tbtn round" data-key="KeyJ" type="button">ATK</button>
@@ -237,7 +239,7 @@ export function generateStandaloneIndexHtml(
         <div id="dlg-text"></div>
         <div id="dlg-choices"></div>
       </div>
-      ${showControls ? '<div id="controls">WASD: Move · Space: Jump · J: Slash · K: Bolt · E: Talk/Portal · Powered by Voksa Engine</div>' : ''}
+      ${showControls ? '<div id="controls">WASD: Move · Space: Jump · Shift: Dash · J: Slash · K: Bolt · E: Talk/Portal · Powered by Voksa Engine</div>' : ''}
     </div>
   </div>
   <script src="./game-data.js"></script>
@@ -395,12 +397,69 @@ function bootGame(sourceProject) {
   const keysPressed = new Set();
   let activeDialogue = null;
   let interactPrompt = null;
-  let gameStatus = 'playing';
+  let gameStatus = hud.showTitleScreen ? 'title' : 'playing';
   let mainCamObj = null;
+  let hitstopMs = 0, timeScale = 1, shakeAmp = 0, shakeDur = 0, shakeRem = 0, shakePhase = 0;
+  let lastShakeOff = [0, 0], camLookX = 0;
+
+  const triggerShake = (intensity = 0.3, durationMs = 220) => {
+    const ni = Math.max(0.02, Math.min(3, intensity)), nd = Math.max(40, Math.min(3000, durationMs));
+    if (ni >= shakeAmp || shakeRem <= 0) { shakeAmp = ni; shakeDur = nd; shakeRem = nd; }
+  };
+  const triggerHitstop = (ms = 50) => { hitstopMs = Math.max(hitstopMs, Math.max(0, Math.min(600, ms))); };
+  const spatialAtten = (a, b, refD = 2.5, maxD = 14) => {
+    const d = Math.hypot((a[0] || 0) - (b[0] || 0), (a[1] || 0) - (b[1] || 0), (a[2] || 0) - (b[2] || 0));
+    if (d <= refD) return 1;
+    if (d >= maxD) return 0;
+    return Math.max(0, Math.min(1, 1 - (d - refD) / Math.max(0.01, maxD - refD)));
+  };
 
   const getSim = (id) => {
-    if (!simStates.has(id)) simStates.set(id, { vel: [0, 0, 0], kb: [0, 0], grounded: false, coyote: 0, jbuf: 0, atk: 0, inv: 0, dir: 'right', origin: null, pdir: 1, triggers: new Set() });
+    if (!simStates.has(id)) simStates.set(id, { vel: [0, 0, 0], kb: [0, 0], grounded: false, groundId: null, coyote: 0, jbuf: 0, wasJumpHeld: false, dashMs: 0, dashCd: 0, dashDir: [1, 0, 0], atk: 0, inv: 0, dir: 'right', origin: null, pdir: 1, animatorStateId: null, triggers: new Set() });
     return simStates.get(id);
+  };
+
+  const FX_MODES = { none: 0, outline: 1, dissolve: 2, water_sway: 3, hit_flash: 4, hologram: 5 };
+  const FX_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }';
+  const FX_FS = 'uniform sampler2D uMap; uniform vec2 uUvRepeat; uniform vec2 uUvOffset; uniform vec2 uTexSize; uniform vec3 uTint; uniform float uOpacity; uniform int uMode; uniform vec3 uFxColor; uniform float uIntensity; uniform float uSpeed; uniform float uThickness; uniform float uTime; varying vec2 vUv; float h21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); } void main(){ vec2 lv=vUv; if(uMode==3){ lv.x=clamp(lv.x+sin(lv.y*14.0+uTime*uSpeed)*uIntensity*0.04,0.001,0.999); } vec2 auv=lv*uUvRepeat+uUvOffset; vec4 t=texture2D(uMap,auv); vec3 col=t.rgb*uTint; float a=t.a*uOpacity; if(uMode==1 && t.a<0.5){ vec2 st=(vec2(max(1.0,uThickness))/max(uTexSize,vec2(1.0)))*abs(uUvRepeat); float nb=max(max(texture2D(uMap,auv+vec2(st.x,0.0)).a,texture2D(uMap,auv-vec2(st.x,0.0)).a),max(texture2D(uMap,auv+vec2(0.0,st.y)).a,texture2D(uMap,auv-vec2(0.0,st.y)).a)); if(nb>=0.5){ gl_FragColor=vec4(uFxColor,uOpacity); return; } discard; } if(a<0.05) discard; if(uMode==2){ float n=h21(floor(lv*28.0)); if(n<uIntensity) discard; col=mix(col,uFxColor,smoothstep(uIntensity+0.14,uIntensity,n)); } if(uMode==4){ col=mix(col,uFxColor,clamp(uIntensity,0.0,1.0)); } if(uMode==5){ float sc=0.72+0.28*sin(lv.y*64.0-uTime*uSpeed*4.0); col=mix(col,uFxColor,0.55)*sc; a*=mix(0.95,0.55,clamp(uIntensity,0.0,1.0)); } gl_FragColor=vec4(col,a); }';
+  const makeSpriteFxMat = (tex, fx, tint, opacity) => new THREE.ShaderMaterial({
+    vertexShader: FX_VS, fragmentShader: FX_FS, transparent: true, side: THREE.DoubleSide,
+    uniforms: {
+      uMap: { value: tex }, uUvRepeat: { value: new THREE.Vector2(1, 1) }, uUvOffset: { value: new THREE.Vector2(0, 0) },
+      uTexSize: { value: new THREE.Vector2(tex.image?.width || 32, tex.image?.height || 32) },
+      uTint: { value: new THREE.Color(tint || '#ffffff') }, uOpacity: { value: opacity ?? 1 },
+      uMode: { value: FX_MODES[fx.preset] || 0 }, uFxColor: { value: new THREE.Color(fx.color || '#5cd6ed') },
+      uIntensity: { value: fx.intensity ?? 0.65 }, uSpeed: { value: fx.speed ?? 2.5 },
+      uThickness: { value: fx.thickness ?? 1.5 }, uTime: { value: 0 },
+    },
+  });
+
+  const makeParallaxTex = (preset) => {
+    const c = document.createElement('canvas'); c.width = 160; c.height = 96;
+    const ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = false;
+    if (preset === 'sanctum_pillars') {
+      const g = ctx.createLinearGradient(0, 0, 0, 96); g.addColorStop(0, '#0d0f18'); g.addColorStop(0.6, '#151927'); g.addColorStop(1, '#23191d');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 160, 96);
+      for (let i = 0; i < 4; i++) { const gx = i * 40 + 20; ctx.fillStyle = 'rgba(224,122,66,0.22)'; ctx.fillRect(gx - 8, 44, 16, 22); ctx.fillStyle = '#e07a42'; ctx.fillRect(gx - 2, 50, 4, 6); }
+      for (let x = 0; x < 160; x += 40) { ctx.fillStyle = '#1b2030'; ctx.fillRect(x, 6, 12, 90); ctx.fillRect(x, 0, 40, 10); ctx.fillStyle = '#252c40'; ctx.fillRect(x + 2, 6, 3, 90); }
+    } else if (preset === 'distant_mountains') {
+      const g = ctx.createLinearGradient(0, 0, 0, 96); g.addColorStop(0, '#0c1020'); g.addColorStop(0.65, '#1b243b'); g.addColorStop(1, '#2c293d');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 160, 96);
+      ctx.fillStyle = '#1d2640'; for (let x = 0; x < 160; x++) { const h = Math.floor(38 + Math.sin((x / 160) * Math.PI * 4) * 14); ctx.fillRect(x, h, 1, 96 - h); }
+      ctx.fillStyle = '#131829'; for (let x = 0; x < 160; x++) { const h = Math.floor(54 + Math.sin(((x + 30) / 160) * Math.PI * 4) * 16); ctx.fillRect(x, h, 1, 96 - h); }
+    } else if (preset === 'starfield') {
+      ctx.fillStyle = '#090b13'; ctx.fillRect(0, 0, 160, 96);
+      [[12,14],[34,22],[58,9],[82,31],[104,16],[128,25],[148,12],[20,48],[46,62],[72,44],[96,58],[118,42],[142,66]].forEach(([sx, sy], i) => {
+        ctx.fillStyle = i % 3 === 0 ? '#5cd6ed' : i % 4 === 0 ? '#ffb692' : '#e3e2e8'; ctx.fillRect(sx, sy, i % 5 === 0 ? 2 : 1, i % 5 === 0 ? 2 : 1);
+      });
+    } else {
+      ctx.fillStyle = '#151722'; ctx.fillRect(0, 0, 160, 96); ctx.fillStyle = '#1f2333';
+      for (let r = 0; r < 12; r++) for (let col = -1; col < 11; col++) ctx.fillRect(col * 16 + (r % 2) * 8 + 1, r * 8 + 1, 14, 6);
+    }
+    const tx = new THREE.CanvasTexture(c);
+    tx.magFilter = THREE.NearestFilter; tx.minFilter = THREE.NearestFilter; tx.generateMipmaps = false;
+    tx.colorSpace = THREE.SRGBColorSpace; tx.wrapS = THREE.RepeatWrapping; tx.wrapT = THREE.ClampToEdgeWrapping; tx.needsUpdate = true;
+    return tx;
   };
 
   const buildAutoNormalCanvas = (img) => {
@@ -437,9 +496,10 @@ function bootGame(sourceProject) {
     group.rotation.set(ent.transform.rotation[0] * DEG2RAD, ent.transform.rotation[1] * DEG2RAD, ent.transform.rotation[2] * DEG2RAD);
     group.scale.set(...ent.transform.scale);
     group.visible = ent.visible;
-    const rec = { group, sprites: [], lights: [], particles: [] };
+    const rec = { group, sprites: [], lights: [], particles: [], parallax: [] };
     records.set(ent.id, rec);
 
+    const entShaderFx = ent.components.find((c) => c.type === 'ShaderEffect' && c.enabled && c.preset && c.preset !== 'none') || null;
     for (const c of ent.components) {
       if (!c.enabled) continue;
       if (c.type === 'SpriteRenderer') {
@@ -449,7 +509,7 @@ function bootGame(sourceProject) {
         const h = asset?.kind === 'spritesheet' ? asset.metadata.meta.tileHeight / ppu : 1;
         const geom = new THREE.PlaneGeometry(w, h);
         if (c.pivotY === 'bottom') geom.translate(0, h / 2, 0);
-        const useNorm = Boolean(c.lit && c.useNormalMap !== false);
+        const useNorm = Boolean(c.lit && c.useNormalMap !== false && !entShaderFx);
         const ns = Math.max(0.05, c.normalScale ?? 1.2);
         const mat = c.lit
           ? new THREE.MeshStandardMaterial({
@@ -463,19 +523,25 @@ function bootGame(sourceProject) {
         const mesh = new THREE.Mesh(geom, mat);
         mesh.castShadow = c.castShadow; mesh.receiveShadow = c.receiveShadow;
         group.add(mesh);
-        const sp = { comp: c, asset, mesh, mat, tex: null, normTex: null, frame: c.currentFrame || 0, elapsed: 0, lastTag: c.activeTag };
+        const sp = { comp: c, asset, mesh, mat, fx: entShaderFx, tex: null, normTex: null, frame: c.currentFrame || 0, elapsed: 0, lastTag: c.activeTag };
         const attachNormal = (source) => {
-          if (!useNorm || !mat.isMeshStandardMaterial) return;
+          if (!useNorm || !sp.mat.isMeshStandardMaterial) return;
           const nt = new THREE.Texture(source);
           nt.magFilter = THREE.NearestFilter; nt.minFilter = THREE.NearestFilter; nt.generateMipmaps = false; nt.colorSpace = THREE.NoColorSpace; nt.needsUpdate = true;
-          sp.normTex = nt; mat.normalMap = nt; mat.needsUpdate = true;
+          sp.normTex = nt; sp.mat.normalMap = nt; sp.mat.needsUpdate = true;
         };
         if (asset?.imageDataUrl) {
           const img = new Image();
           img.onload = () => {
             const tex = new THREE.Texture(img);
             tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
-            sp.tex = tex; mat.map = tex; mat.needsUpdate = true;
+            sp.tex = tex;
+            if (entShaderFx) {
+              const fxMat = makeSpriteFxMat(tex, entShaderFx, c.tint, c.opacity);
+              sp.mat.dispose(); sp.mat = fxMat; mesh.material = fxMat;
+            } else {
+              sp.mat.map = tex; sp.mat.needsUpdate = true;
+            }
             mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: tex, alphaTest: 0.5 });
             if (useNorm && !asset.normalMapDataUrl) {
               try { attachNormal(buildAutoNormalCanvas(img)); } catch {}
@@ -489,6 +555,29 @@ function bootGame(sourceProject) {
           nImg.src = asset.normalMapDataUrl;
         }
         rec.sprites.push(sp);
+      } else if (c.type === 'ParallaxLayer') {
+        const g = new THREE.PlaneGeometry(Math.max(1, c.width || 34), Math.max(1, c.height || 12));
+        const pm = new THREE.MeshBasicMaterial({ color: c.tint || '#ffffff', transparent: true, opacity: c.opacity ?? 0.9, depthWrite: false });
+        const mesh = new THREE.Mesh(g, pm);
+        mesh.position.z = c.depthZ ?? -5.5; mesh.renderOrder = -10;
+        group.add(mesh);
+        const pRec = { comp: c, mesh, tex: null, autoOff: 0 };
+        const linked = c.assetId ? project.assets[c.assetId] : null;
+        if (c.preset === 'custom_texture' && linked?.imageDataUrl) {
+          const im = new Image();
+          im.onload = () => {
+            const tx = new THREE.Texture(im);
+            tx.magFilter = THREE.NearestFilter; tx.minFilter = THREE.NearestFilter; tx.generateMipmaps = false; tx.colorSpace = THREE.SRGBColorSpace;
+            tx.wrapS = THREE.RepeatWrapping; tx.wrapT = THREE.ClampToEdgeWrapping; tx.repeat.set(Math.max(1, c.repeatX || 4), 1); tx.needsUpdate = true;
+            pRec.tex = tx; pm.map = tx; pm.needsUpdate = true;
+          };
+          im.src = linked.imageDataUrl;
+        } else {
+          const tx = makeParallaxTex(c.preset || 'sanctum_pillars');
+          tx.repeat.set(Math.max(1, c.repeatX || 4), 1);
+          pRec.tex = tx; pm.map = tx; pm.needsUpdate = true;
+        }
+        rec.parallax.push(pRec);
       } else if (c.type === 'MeshRenderer') {
         if (c.source === 'asset' && c.assetId && project.assets[c.assetId]?.kind === 'model3d') {
           gltfLoader.load(project.assets[c.assetId].dataUrl, (gltf) => {
@@ -716,6 +805,105 @@ function bootGame(sourceProject) {
 
   const overlaps = (a, b) => a.minX < b.maxX - EPS && a.maxX > b.minX + EPS && a.minY < b.maxY - EPS && a.maxY > b.minY + EPS && a.minZ < b.maxZ - EPS && a.maxZ > b.minZ + EPS;
 
+  const raycastSolids = (origin, dir, maxDist = 30, excludeIds = []) => {
+    const len = Math.hypot(dir[0], dir[1], dir[2] || 0);
+    if (len < 1e-6) return null;
+    const dx = dir[0] / len, dy = dir[1] / len, dz = (dir[2] || 0) / len;
+    const excl = new Set(excludeIds);
+    const { solids } = collectColliders();
+    let best = null;
+    for (const b of solids) {
+      if (excl.has(b.id)) continue;
+      let tmin = 0, tmax = maxDist;
+      const axes = [[origin[0], dx, b.minX, b.maxX], [origin[1], dy, b.minY, b.maxY], [origin[2] || 0, dz, b.minZ, b.maxZ]];
+      let hit = true;
+      for (const [o, d, mn, mx] of axes) {
+        if (Math.abs(d) < 1e-8) { if (o < mn || o > mx) { hit = false; break; } }
+        else {
+          let t1 = (mn - o) / d, t2 = (mx - o) / d;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+          if (tmin > tmax) { hit = false; break; }
+        }
+      }
+      if (hit && tmin >= 0 && tmin <= maxDist && (!best || tmin < best.distance)) {
+        best = { entityId: b.id, distance: tmin, point: [origin[0] + dx * tmin, origin[1] + dy * tmin, (origin[2] || 0) + dz * tmin] };
+      }
+    }
+    return best;
+  };
+
+  const findGridPathAStar = (start, goal, plane = 'xy', excludeIds = []) => {
+    const excl = new Set(excludeIds);
+    const solids = collectColliders().solids.filter((s) => !excl.has(s.id) && !s.oneWay);
+    const sx = Math.round(start[0]), sy = Math.round(plane === 'xz' ? start[2] : start[1]);
+    const gx = Math.round(goal[0]), gy = Math.round(plane === 'xz' ? goal[2] : goal[1]);
+    if (sx === gx && sy === gy) return [[...goal]];
+    const blocked = (cx, cy) => {
+      const b = plane === 'xz'
+        ? { minX: cx - 0.35, maxX: cx + 0.35, minY: start[1] + 0.1, maxY: start[1] + 1.0, minZ: cy - 0.35, maxZ: cy + 0.35 }
+        : { minX: cx - 0.35, maxX: cx + 0.35, minY: cy + 0.1, maxY: cy + 0.9, minZ: (start[2] || 0) - 0.35, maxZ: (start[2] || 0) + 0.35 };
+      return solids.some((s) => overlaps(b, s));
+    };
+    const key = (x, y) => x + ',' + y;
+    const open = [{ x: sx, y: sy, g: 0, f: Math.abs(gx - sx) + Math.abs(gy - sy) }];
+    const came = new Map(), gScore = new Map([[key(sx, sy), 0]]), closed = new Set();
+    let iter = 0;
+    while (open.length && iter++ < 160) {
+      open.sort((a, b) => a.f - b.f);
+      const cur = open.shift();
+      const ck = key(cur.x, cur.y);
+      if (cur.x === gx && cur.y === gy) {
+        const out = []; let k = ck;
+        while (k && k !== key(sx, sy)) {
+          const [px, py] = k.split(',').map(Number);
+          out.unshift(plane === 'xz' ? [px, start[1], py] : [px, py, start[2] || 0]);
+          k = came.get(k);
+        }
+        return out;
+      }
+      closed.add(ck);
+      for (const [nx, ny] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+        const tx = cur.x + nx, ty = cur.y + ny, tk = key(tx, ty);
+        if (closed.has(tk)) continue;
+        if ((tx !== gx || ty !== gy) && blocked(tx, ty)) continue;
+        const tg = cur.g + 1;
+        if (tg < (gScore.get(tk) ?? Infinity)) {
+          came.set(tk, ck); gScore.set(tk, tg);
+          open.push({ x: tx, y: ty, g: tg, f: tg + Math.abs(gx - tx) + Math.abs(gy - ty) });
+        }
+      }
+    }
+    return [];
+  };
+
+  const resolveAnimatorState = (anim, currentId) => {
+    if (!anim || !Array.isArray(anim.states) || !anim.states.length) return null;
+    const activeId = currentId && anim.states.some((s) => s.id === currentId) ? currentId : (anim.defaultStateId || anim.states[0].id);
+    const paramMap = new Map((anim.parameters || []).map((p) => [p.name, p.value]));
+    const checkCond = (c) => {
+      const val = paramMap.get(c.parameter);
+      if (val === undefined) return false;
+      if (typeof val === 'boolean') return c.operator === '!=' ? val !== Boolean(c.threshold) : val === Boolean(c.threshold);
+      const n = Number(val), t = Number(c.threshold);
+      if (c.operator === '>') return n > t;
+      if (c.operator === '>=') return n >= t;
+      if (c.operator === '<') return n < t;
+      if (c.operator === '<=') return n <= t;
+      if (c.operator === '!=') return Math.abs(n - t) > 1e-4;
+      return Math.abs(n - t) <= 1e-4;
+    };
+    for (const tr of anim.transitions || []) {
+      if (tr.fromStateId !== 'ANY' && tr.fromStateId !== activeId) continue;
+      if (tr.fromStateId === 'ANY' && tr.toStateId === activeId) continue;
+      if ((tr.conditions || []).length > 0 && tr.conditions.every(checkCond)) {
+        const found = anim.states.find((s) => s.id === tr.toStateId);
+        if (found) return found;
+      }
+    }
+    return anim.states.find((s) => s.id === activeId) || anim.states[0];
+  };
+
   const charBox = (ent, pos) => {
     const col = ent.components.find((c) => c.type === 'Collider' && c.enabled && !c.isTrigger);
     const [px, py, pz] = pos || ent.transform.position;
@@ -739,8 +927,14 @@ function bootGame(sourceProject) {
         else if (r.action === 'PLAY_SFX') audio.playSfx(r.actionValue || 'checkpoint');
         else if (r.action === 'PLAY_AUDIO') {
           const ac = tgt.components.find((c) => c.type === 'AudioSource');
-          if (ac?.assetId && project.assets[ac.assetId]?.dataUrl) audio.playClip(project.assets[ac.assetId].dataUrl, { volume: ac.volume, loop: ac.loop, channel: ac.channel });
+          if (ac?.assetId && project.assets[ac.assetId]?.dataUrl) {
+            const listener = Object.values(sceneData.entities).find((e) => e.components.some((c) => c.type === 'CharacterController' && c.enabled)) || ent;
+            const att = ac.spatial ? spatialAtten(tgt.transform.position, listener.transform.position, ac.refDistance ?? 2.5, ac.maxDistance ?? 14) : 1;
+            audio.playClip(project.assets[ac.assetId].dataUrl, { volume: ac.volume * att, loop: ac.loop, channel: ac.channel });
+          }
         }
+        else if (r.action === 'SHAKE_CAMERA') { const [iR, dR] = (r.actionValue || '0.32,220').split(','); triggerShake(Number(iR) || 0.32, Number(dR) || 220); }
+        else if (r.action === 'HITSTOP') { triggerHitstop(Number(r.actionValue) || 55); }
         else if (r.action === 'SET_LIGHT_INTENSITY') { const l = tgt.components.find((c) => c.type === 'Light'); if (l) l.intensity = Number(r.actionValue) || l.intensity; }
         else if (r.action === 'SET_ANIMATION_TAG') { const sp = tgt.components.find((c) => c.type === 'SpriteRenderer'); if (sp) { sp.activeTag = r.actionValue || ''; sp.playing = true; } }
         else if (r.action === 'PLAY_ANIMATION_CLIP') { const ap = tgt.components.find((c) => c.type === 'AnimationPlayer' && c.enabled); if (ap && ap.clips?.length) { const cl = ap.clips.find((x) => x.id === r.actionValue || x.name.toLowerCase() === (r.actionValue || '').toLowerCase()) || ap.clips[0]; const ss = getSim(tgt.id); ss.animClipId = cl.id; ss.animTime = 0; ss.animPlaying = true; } }
@@ -770,6 +964,13 @@ function bootGame(sourceProject) {
     sfx: (k) => audio.playSfx(k),
     burst: (id) => spawnBurst(id || ent.id),
     startDialogue,
+    playClip: (q) => { const ap = ent.components.find((c) => c.type === 'AnimationPlayer' && c.enabled); if (ap?.clips?.length) { const cl = ap.clips.find((x) => x.id === q || x.name.toLowerCase() === String(q).toLowerCase()) || ap.clips[0]; const ss = getSim(ent.id); ss.animClipId = cl.id; ss.animTime = 0; ss.animPlaying = true; } },
+    setAnimParam: (name, val) => { const an = ent.components.find((c) => c.type === 'Animator' && c.enabled); if (!an) return; const p = (an.parameters || []).find((x) => x.name === name); if (p) p.value = val; else { an.parameters = an.parameters || []; an.parameters.push({ name, type: typeof val === 'boolean' ? 'bool' : 'float', value: val }); } },
+    raycast: (o, d, md = 30) => raycastSolids(o, d, md, [ent.id]),
+    findPath: (g, pl = 'xy') => findGridPathAStar(ent.transform.position, g, pl, [ent.id]),
+    shakeCamera: (i = 0.3, d = 220) => triggerShake(i, d),
+    hitstop: (ms = 50) => triggerHitstop(ms),
+    setTimeScale: (sc) => { timeScale = Math.max(0.05, Math.min(4, Number(sc) || 1)); },
   });
 
   // Compile & start user scripts + playOnStart audio
@@ -830,7 +1031,7 @@ function bootGame(sourceProject) {
       if (ax > 0.24 || b(15)) cur.add('KeyD');
       if (ay < -0.24 || b(12)) cur.add('KeyW');
       if (ay > 0.24 || b(13)) cur.add('KeyS');
-      if (b(0)) cur.add('Space'); if (b(2)) cur.add('KeyJ'); if (b(1)) cur.add('KeyK'); if (b(3)) cur.add('KeyE'); if (b(9)) cur.add('Escape');
+      if (b(0)) cur.add('Space'); if (b(2)) cur.add('KeyJ'); if (b(1)) cur.add('KeyK'); if (b(3)) cur.add('KeyE'); if (b(4) || b(5)) cur.add('KeyQ'); if (b(6) || b(7)) cur.add('ShiftLeft'); if (b(9)) cur.add('Escape');
     }
     for (const k of prevPadKeys) if (!cur.has(k)) keysDown.delete(k);
     for (const k of cur) { if (!prevPadKeys.has(k)) keysPressed.add(k); keysDown.add(k); }
@@ -848,6 +1049,10 @@ function bootGame(sourceProject) {
     if (kbX) s.kb = [Math.sign(kbX) * 5, 3];
     if (hp.syncWithHud) { hud.hpCurrent = hp.current; hud.hpMax = hp.max; }
     spawnBurst(tgt.id, 14); audio.playSfx(hp.current <= 0 ? 'explosion' : 'attack');
+    const mainCamComp = Object.values(sceneData.entities).flatMap((e) => e.components).find((c) => c.type === 'Camera' && c.enabled && c.isMain);
+    if (!mainCamComp || mainCamComp.shakeOnDamage !== false) triggerShake(hp.current <= 0 ? 0.45 : 0.26, hp.current <= 0 ? 280 : 180);
+    const pCtrl = Object.values(sceneData.entities).flatMap((e) => e.components).find((c) => c.type === 'CharacterController' && c.enabled);
+    if ((pCtrl?.hitstopOnHitMs ?? 45) > 0) triggerHitstop(pCtrl?.hitstopOnHitMs ?? 45);
     if (hp.current <= 0) {
       if (tgt.components.some((c) => c.type === 'CharacterController')) gameStatus = 'game_over';
       else { hud.scoreValue += hp.scoreOnDefeat || 50; if (hp.destroyOnZero) tgt.visible = false; }
@@ -856,6 +1061,8 @@ function bootGame(sourceProject) {
   };
 
   const switchScene = (targetId, spawnPos) => {
+    const fadeEl = document.getElementById('scene-fade');
+    if (fadeEl) fadeEl.style.opacity = '1';
     const nextProj = cloneProject(sourceProject);
     nextProj.activeSceneId = targetId;
     nextProj.hud = Object.assign({}, hud);
@@ -868,7 +1075,7 @@ function bootGame(sourceProject) {
       }
     }
     dead = true; audio.stopAll(); window.removeEventListener('keydown', onKeyDown); window.removeEventListener('keyup', onKeyUp); window.removeEventListener('resize', onResize); renderer.dispose();
-    bootGame(nextProj);
+    setTimeout(() => { bootGame(nextProj); if (fadeEl) fadeEl.style.opacity = '0'; }, 180);
   };
 
   const btnRestart = document.getElementById('btn-restart');
@@ -898,7 +1105,20 @@ function bootGame(sourceProject) {
     }
     if (gameStatus !== 'playing') { keysPressed.clear(); renderer.render(threeScene, mainCamObj || fallbackCam); return; }
 
-    for (const s of simStates.values()) { if (s.inv > 0) s.inv = Math.max(0, s.inv - dt * 1000); }
+    const rawDt = dt;
+    if (hitstopMs > 0) {
+      hitstopMs = Math.max(0, hitstopMs - rawDt * 1000);
+      if (shakeRem > 0 && shakeDur > 0) {
+        shakeRem = Math.max(0, shakeRem - rawDt * 1000);
+        shakePhase += rawDt * 52;
+      }
+      keysPressed.clear();
+      renderer.render(threeScene, mainCamObj || fallbackCam);
+      return;
+    }
+    const simDt = rawDt * timeScale;
+
+    for (const s of simStates.values()) { if (s.inv > 0) s.inv = Math.max(0, s.inv - simDt * 1000); }
 
     if (activeDialogue) {
       if (!(activeDialogue.node.choices?.length) && (keysPressed.has('Space') || keysPressed.has('KeyE') || keysPressed.has('Enter'))) advanceDialogue();
@@ -938,6 +1158,17 @@ function bootGame(sourceProject) {
           const mz = (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0) - (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0);
           if (mx !== 0) sim.dir = mx < 0 ? 'left' : 'right';
           const jump = keysPressed.has('Space') || (ctrl.mode === 'platformer' && (keysPressed.has('KeyW') || keysPressed.has('ArrowUp')));
+          const jumpHeld = keysDown.has('Space') || (ctrl.mode === 'platformer' && (keysDown.has('KeyW') || keysDown.has('ArrowUp')));
+          const dashPressed = keysPressed.has('ShiftLeft') || keysPressed.has('ShiftRight');
+          sim.dashCd = Math.max(0, (sim.dashCd || 0) - simDt * 1000);
+          sim.dashMs = Math.max(0, (sim.dashMs || 0) - simDt * 1000);
+          if (ctrl.dashEnabled !== false && dashPressed && sim.dashCd <= 0 && sim.dashMs <= 0) {
+            const dDur = Math.max(60, ctrl.dashDurationMs ?? 150);
+            sim.dashMs = dDur; sim.dashCd = Math.max(dDur + 80, ctrl.dashCooldownMs ?? 650); sim.inv = Math.max(sim.inv, dDur + 40);
+            if (ctrl.mode === 'platformer') sim.dashDir = [mx !== 0 ? Math.sign(mx) : (sim.dir === 'left' ? -1 : 1), 0, 0];
+            else { const l = Math.hypot(mx, mz) || 1; sim.dashDir = mx || mz ? [mx / l, sceneData.cameraMode === '2D' ? -mz / l : 0, sceneData.cameraMode === '2D' ? 0 : mz / l] : [sim.dir === 'left' ? -1 : 1, 0, 0]; }
+            audio.playSfx('jump'); spawnBurst(ent.id, 10);
+          }
           const atk = keysPressed.has('KeyJ') || keysPressed.has('KeyK');
           if (atk && sim.atk <= 0) {
             sim.atk = ctrl.attackDurationMs || 260; audio.playSfx('attack'); spawnBurst(ent.id, 12);
@@ -946,8 +1177,8 @@ function bootGame(sourceProject) {
             const hb = { minX: dxDir > 0 ? ax : ax - rng, maxX: dxDir > 0 ? ax + rng : ax, minY: ay - 0.1, maxY: ay + 1.3, minZ: az - 0.8, maxZ: az + 0.8 };
             for (const t of Object.values(sceneData.entities)) if (t.visible && t.id !== ent.id && t.components.some((c) => c.type === 'Health') && overlaps(hb, charBox(t))) applyDmg(t, ctrl.attackDamage || 25, dxDir);
           }
-          sim.atk = Math.max(0, sim.atk - dt * 1000);
-          if (Math.abs(sim.kb[0]) > 0.05) { sim.vel[1] = Math.max(sim.vel[1], sim.kb[1]); sim.kb[1] = 0; sim.kb[0] *= Math.exp(-8 * dt); } else sim.kb[0] = 0;
+          sim.atk = Math.max(0, sim.atk - simDt * 1000);
+          if (Math.abs(sim.kb[0]) > 0.05) { sim.vel[1] = Math.max(sim.vel[1], sim.kb[1]); sim.kb[1] = 0; sim.kb[0] *= Math.exp(-8 * simDt); } else sim.kb[0] = 0;
 
           const { solids: rawSolids } = collectColliders(ent.id);
           const solids = rawSolids.filter((s) => !sceneData.entities[s.id]?.components.some((c) => c.type === 'EnemyAI' && c.enabled));
@@ -955,22 +1186,28 @@ function bootGame(sourceProject) {
           const b0 = charBox(ent, pos);
           const ox0 = b0.minX - pos[0], ox1 = b0.maxX - pos[0], oy0 = b0.minY - pos[1], oy1 = b0.maxY - pos[1], oz0 = b0.minZ - pos[2], oz1 = b0.maxZ - pos[2];
           const mk = (p) => ({ minX: p[0] + ox0, maxX: p[0] + ox1, minY: p[1] + oy0, maxY: p[1] + oy1, minZ: p[2] + oz0, maxZ: p[2] + oz1 });
+          const dashing = sim.dashMs > 0;
+          const dSpd = Math.max(ctrl.moveSpeed, ctrl.dashSpeed ?? 13.5);
 
           if (ctrl.mode === 'topdown') {
             const len = Math.hypot(mx, mz) || 1;
-            const dx = (mx / len) * ctrl.moveSpeed * dt, dz = (mz / len) * ctrl.moveSpeed * dt;
+            const dx = dashing ? sim.dashDir[0] * dSpd * simDt : (mx / len) * ctrl.moveSpeed * simDt;
+            const dz = dashing ? (sceneData.cameraMode === '2D' ? -sim.dashDir[1] : sim.dashDir[2]) * dSpd * simDt : (mz / len) * ctrl.moveSpeed * simDt;
+            sim.vel[0] = dx / Math.max(1e-4, simDt); sim.vel[2] = dz / Math.max(1e-4, simDt);
             pos[0] += dx; for (const s of solids) if (overlaps(mk(pos), s)) pos[0] = dx > 0 ? s.minX - ox1 : s.maxX - ox0;
             if (sceneData.cameraMode === '2D') { pos[1] -= dz; for (const s of solids) if (overlaps(mk(pos), s)) pos[1] = -dz > 0 ? s.minY - oy1 : s.maxY - oy0; }
             else { pos[2] += dz; for (const s of solids) if (overlaps(mk(pos), s)) pos[2] = dz > 0 ? s.minZ - oz1 : s.maxZ - oz0; }
           } else {
-            sim.coyote = sim.grounded ? 110 : Math.max(0, sim.coyote - dt * 1000);
-            sim.jbuf = jump ? 120 : Math.max(0, sim.jbuf - dt * 1000);
-            if (sim.jbuf > 0 && sim.coyote > 0) { sim.vel[1] = ctrl.jumpForce; sim.grounded = false; sim.coyote = 0; sim.jbuf = 0; audio.playSfx('jump'); spawnBurst(ent.id, 10); }
-            sim.vel[1] += ctrl.gravity * dt;
+            const coyMax = Math.max(0, ctrl.coyoteTimeMs ?? 120), bufMax = Math.max(0, ctrl.jumpBufferMs ?? 120);
+            sim.coyote = sim.grounded ? coyMax : Math.max(0, sim.coyote - simDt * 1000);
+            sim.jbuf = jump ? bufMax : Math.max(0, sim.jbuf - simDt * 1000);
+            if (!dashing && sim.jbuf > 0 && sim.coyote > 0) { sim.vel[1] = ctrl.jumpForce; sim.grounded = false; sim.coyote = 0; sim.jbuf = 0; audio.playSfx('jump'); spawnBurst(ent.id, 10); }
+            else if (!dashing && !jumpHeld && sim.wasJumpHeld && sim.vel[1] > 1.5) { sim.vel[1] *= Math.max(0.15, Math.min(1, ctrl.variableJumpCut ?? 0.5)); }
+            if (dashing) sim.vel[1] = 0; else sim.vel[1] += ctrl.gravity * simDt;
             const prevMinY = b0.minY;
-            const dx = (mx * ctrl.moveSpeed + sim.kb[0]) * dt;
-            const dz = ctrl.mode === 'thirdperson3d' ? mz * ctrl.moveSpeed * dt : 0;
-            const dy = sim.vel[1] * dt;
+            sim.vel[0] = dashing ? sim.dashDir[0] * dSpd : (mx * ctrl.moveSpeed + sim.kb[0]);
+            sim.vel[2] = ctrl.mode === 'thirdperson3d' ? (dashing ? sim.dashDir[2] * dSpd : mz * ctrl.moveSpeed) : 0;
+            const dx = sim.vel[0] * simDt, dz = sim.vel[2] * simDt, dy = sim.vel[1] * simDt;
             pos[0] += dx; for (const s of solids) if (!s.oneWay && s.slope === 'none' && overlaps(mk(pos), s)) pos[0] = dx > 0 ? s.minX - ox1 : s.maxX - ox0;
             if (dz !== 0) { pos[2] += dz; for (const s of solids) if (!s.oneWay && s.slope === 'none' && overlaps(mk(pos), s)) pos[2] = dz > 0 ? s.minZ - oz1 : s.maxZ - oz0; }
             sim.grounded = false; sim.groundId = null;
@@ -991,14 +1228,18 @@ function bootGame(sourceProject) {
               }
             }
           }
+          sim.wasJumpHeld = jumpHeld;
           ent.transform.position = pos;
+          const hasAnim = ent.components.some((c) => c.type === 'Animator' && c.enabled);
           const sp = ent.components.find((c) => c.type === 'SpriteRenderer');
           if (sp) {
             if (ctrl.autoFlipX && mx !== 0) sp.flipX = mx < 0;
-            const want = sim.atk > 0 ? ctrl.attackTag : !sim.grounded && ctrl.mode !== 'topdown' ? ctrl.jumpTag : (mx !== 0 || (ctrl.mode !== 'platformer' && mz !== 0)) ? ctrl.walkTag : ctrl.idleTag;
-            const asset = sp.assetId ? project.assets[sp.assetId] : null;
-            const found = asset?.metadata?.tags?.find((t) => t.name.toLowerCase() === want.toLowerCase());
-            sp.activeTag = found ? found.name : (asset?.metadata?.tags?.[0]?.name || '');
+            if (!hasAnim) {
+              const want = sim.atk > 0 ? ctrl.attackTag : !sim.grounded && ctrl.mode !== 'topdown' ? ctrl.jumpTag : (mx !== 0 || dashing || (ctrl.mode !== 'platformer' && mz !== 0)) ? ctrl.walkTag : ctrl.idleTag;
+              const asset = sp.assetId ? project.assets[sp.assetId] : null;
+              const found = asset?.metadata?.tags?.find((t) => t.name.toLowerCase() === want.toLowerCase());
+              sp.activeTag = found ? found.name : (asset?.metadata?.tags?.[0]?.name || '');
+            }
           }
           continue;
         }
@@ -1006,18 +1247,44 @@ function bootGame(sourceProject) {
         if (ai) {
           const sim = getSim(ent.id); if (!sim.origin) sim.origin = [...ent.transform.position];
           const pl = Object.values(sceneData.entities).find((e) => e.visible && e.components.some((c) => c.type === 'CharacterController'));
-          if (ent.transform.position[0] - sim.origin[0] >= ai.patrolDistance) sim.pdir = -1;
-          else if (ent.transform.position[0] - sim.origin[0] <= -ai.patrolDistance) sim.pdir = 1;
-          const vx = ai.behavior === 'stationary' ? 0 : sim.pdir * ai.moveSpeed;
-          sim.vel[1] += ai.gravity * dt;
+          let vx = 0;
+          if (ai.behavior !== 'stationary') {
+            let chasing = false;
+            if (pl && ai.behavior === 'chase') {
+              const ddx = pl.transform.position[0] - ent.transform.position[0];
+              const ddy = pl.transform.position[1] - ent.transform.position[1];
+              const dist = Math.hypot(ddx, ddy);
+              if (dist <= (ai.detectRange || 5)) {
+                let canSee = true;
+                if (ai.requireLineOfSight) {
+                  const hit = raycastSolids([ent.transform.position[0], ent.transform.position[1] + 0.5, ent.transform.position[2]], [ddx, ddy, 0], dist, [ent.id, pl.id]);
+                  if (hit && hit.distance < dist - 0.35) canSee = false;
+                }
+                if (canSee) {
+                  chasing = true;
+                  if (ai.usePathfinding) {
+                    const wp = findGridPathAStar(ent.transform.position, pl.transform.position, 'xy', [ent.id, pl.id])[0];
+                    if (wp) vx = Math.sign(wp[0] - ent.transform.position[0]) * ai.moveSpeed;
+                  }
+                  if (!vx && Math.abs(ddx) > 0.15) vx = Math.sign(ddx) * ai.moveSpeed;
+                }
+              }
+            }
+            if (!chasing) {
+              if (ent.transform.position[0] - sim.origin[0] >= ai.patrolDistance) sim.pdir = -1;
+              else if (ent.transform.position[0] - sim.origin[0] <= -ai.patrolDistance) sim.pdir = 1;
+              vx = sim.pdir * ai.moveSpeed;
+            }
+          }
+          sim.vel[1] += ai.gravity * simDt;
           const { solids } = collectColliders(ent.id);
           const fSolids = pl ? solids.filter((s) => s.id !== pl.id) : solids;
           const pos = [...ent.transform.position];
           const b0 = charBox(ent, pos);
           const ox0 = b0.minX - pos[0], ox1 = b0.maxX - pos[0], oy0 = b0.minY - pos[1], oy1 = b0.maxY - pos[1], oz0 = b0.minZ - pos[2], oz1 = b0.maxZ - pos[2];
           const mk = (p) => ({ minX: p[0] + ox0, maxX: p[0] + ox1, minY: p[1] + oy0, maxY: p[1] + oy1, minZ: p[2] + oz0, maxZ: p[2] + oz1 });
-          pos[0] += vx * dt; for (const s of fSolids) if (overlaps(mk(pos), s)) { pos[0] = vx > 0 ? s.minX - ox1 : s.maxX - ox0; sim.pdir = -sim.pdir; }
-          pos[1] += sim.vel[1] * dt; for (const s of fSolids) if (overlaps(mk(pos), s)) { if (sim.vel[1] < 0) { pos[1] = s.maxY - oy0; sim.vel[1] = 0; } else { pos[1] = s.minY - oy1; sim.vel[1] = 0; } }
+          pos[0] += vx * simDt; for (const s of fSolids) if (overlaps(mk(pos), s)) { pos[0] = vx > 0 ? s.minX - ox1 : s.maxX - ox0; sim.pdir = -sim.pdir; }
+          pos[1] += sim.vel[1] * simDt; for (const s of fSolids) if (overlaps(mk(pos), s)) { if (sim.vel[1] < 0) { pos[1] = s.maxY - oy0; sim.vel[1] = 0; } else { pos[1] = s.minY - oy1; sim.vel[1] = 0; } }
           ent.transform.position = pos;
           if (pl && ai.contactDamage > 0 && overlaps(charBox(ent), charBox(pl))) applyDmg(pl, ai.contactDamage, pl.transform.position[0] >= ent.transform.position[0] ? 1 : -1);
         }
@@ -1077,9 +1344,34 @@ function bootGame(sourceProject) {
         }
       }
 
-      // AnimationPlayer Keyframe Tracks
+      // Animator Visual State Machine + AnimationPlayer Keyframe Tracks
       for (const ent of Object.values(sceneData.entities)) {
         if (!ent.visible) continue;
+        const an = ent.components.find((c) => c.type === 'Animator' && c.enabled);
+        if (an && Array.isArray(an.states) && an.states.length > 0) {
+          const ss = getSim(ent.id);
+          if (an.autoBindController) {
+            const setP = (nm, val) => { an.parameters = an.parameters || []; const p = an.parameters.find((x) => x.name === nm); if (p) p.value = val; else an.parameters.push({ name: nm, type: typeof val === 'boolean' ? 'bool' : 'float', value: val }); };
+            setP('speed', Math.round(Math.hypot(ss.vel[0], ss.vel[2]) * 100) / 100);
+            setP('grounded', Boolean(ss.grounded));
+            setP('attacking', ss.atk > 0);
+          }
+          const st = resolveAnimatorState(an, ss.animatorStateId);
+          if (st) {
+            const changed = ss.animatorStateId !== st.id;
+            ss.animatorStateId = st.id;
+            const sp = ent.components.find((c) => c.type === 'SpriteRenderer' && c.enabled);
+            if (sp && st.spriteTag) {
+              const asset = sp.assetId ? project.assets[sp.assetId] : null;
+              const found = asset?.metadata?.tags?.find((t) => t.name.toLowerCase() === st.spriteTag.toLowerCase());
+              sp.activeTag = found ? found.name : st.spriteTag;
+            }
+            if (changed && st.clipId) {
+              const ap = ent.components.find((c) => c.type === 'AnimationPlayer' && c.enabled);
+              if (ap?.clips?.length) { const cl = ap.clips.find((x) => x.id === st.clipId || x.name === st.clipId); if (cl) { ss.animClipId = cl.id; ss.animTime = 0; ss.animPlaying = true; } }
+            }
+          }
+        }
         const ap = ent.components.find((c) => c.type === 'AnimationPlayer' && c.enabled);
         if (!ap || !Array.isArray(ap.clips) || ap.clips.length === 0) continue;
         const ss = getSim(ent.id);
@@ -1118,22 +1410,41 @@ function bootGame(sourceProject) {
         }
       }
 
-      // Camera Follow
-      for (const ent of Object.values(sceneData.entities)) {
-        const cam = ent.components.find((c) => c.type === 'Camera' && c.enabled && c.followTargetId);
-        if (!cam) continue;
-        const tgt = sceneData.entities[cam.followTargetId]; if (!tgt) continue;
-        const off = cam.followOffset || [0, 2.6, 8.6];
-        let dx = tgt.transform.position[0] + off[0], dy = tgt.transform.position[1] + off[1], dz = tgt.transform.position[2] + off[2];
-        if (cam.useBounds && cam.boundsMin && cam.boundsMax) {
-          dx = Math.max(cam.boundsMin[0], Math.min(cam.boundsMax[0], dx));
-          dy = Math.max(cam.boundsMin[1], Math.min(cam.boundsMax[1], dy));
-        }
-        const f = 1 - Math.exp(-(cam.followSmoothing || 7) * dt);
-        ent.transform.position[0] += (dx - ent.transform.position[0]) * f;
-        ent.transform.position[1] += (dy - ent.transform.position[1]) * f;
-        ent.transform.position[2] += (dz - ent.transform.position[2]) * f;
+      // Camera Follow + Deadzone + Lookahead + Shake
+      let shX = 0, shY = 0;
+      if (shakeRem > 0 && shakeDur > 0) {
+        shakeRem = Math.max(0, shakeRem - rawDt * 1000);
+        shakePhase += rawDt * 52;
+        const dec = shakeRem / shakeDur, amp = shakeAmp * dec * dec;
+        shX = Math.sin(shakePhase * 1.7) * amp; shY = Math.cos(shakePhase * 2.3) * amp * 0.75;
       }
+      for (const ent of Object.values(sceneData.entities)) {
+        const cam = ent.components.find((c) => c.type === 'Camera' && c.enabled && (c.followTargetId || c.isMain));
+        if (!cam) continue;
+        const bx = ent.transform.position[0] - lastShakeOff[0], by = ent.transform.position[1] - lastShakeOff[1];
+        let nx = bx, ny = by, nz = ent.transform.position[2];
+        if (cam.followTargetId) {
+          const tgt = sceneData.entities[cam.followTargetId];
+          if (tgt) {
+            const off = cam.followOffset || [0, 2.6, 8.6];
+            const tSim = simStates.get(tgt.id);
+            const look = (cam.lookaheadX || 0) > 0 && tSim ? (tSim.dir === 'left' ? -1 : 1) * cam.lookaheadX : 0;
+            camLookX += (look - camLookX) * (1 - Math.exp(-5 * rawDt));
+            let dx = tgt.transform.position[0] + off[0] + camLookX, dy = tgt.transform.position[1] + off[1], dz = tgt.transform.position[2] + off[2];
+            const dzX = Math.max(0, cam.deadzone?.[0] || 0), dzY = Math.max(0, cam.deadzone?.[1] || 0);
+            if (dzX > 0) { const df = dx - bx; dx = Math.abs(df) <= dzX ? bx : bx + (df - Math.sign(df) * dzX); }
+            if (dzY > 0) { const df = dy - by; dy = Math.abs(df) <= dzY ? by : by + (df - Math.sign(df) * dzY); }
+            if (cam.useBounds && cam.boundsMin && cam.boundsMax) {
+              dx = Math.max(cam.boundsMin[0], Math.min(cam.boundsMax[0], dx));
+              dy = Math.max(cam.boundsMin[1], Math.min(cam.boundsMax[1], dy));
+            }
+            const f = 1 - Math.exp(-(cam.followSmoothing || 7) * rawDt);
+            nx = bx + (dx - bx) * f; ny = by + (dy - by) * f; nz = ent.transform.position[2] + (dz - ent.transform.position[2]) * f;
+          }
+        }
+        ent.transform.position[0] = nx + shX; ent.transform.position[1] = ny + shY; ent.transform.position[2] = nz;
+      }
+      lastShakeOff = [shX, shY];
     }
 
     keysPressed.clear();
@@ -1187,6 +1498,13 @@ function bootGame(sourceProject) {
             const ns = Math.max(0.05, sp.comp.normalScale ?? 1.2);
             sp.mat.normalScale.set(sp.comp.flipX ? -ns : ns, sp.comp.flipY ? -ns : ns);
           }
+          if (sp.mat?.isShaderMaterial && sp.mat.uniforms?.uUvRepeat) {
+            sp.mat.uniforms.uUvRepeat.value.set(rx, vs);
+            sp.mat.uniforms.uUvOffset.value.set(ox, vb);
+            sp.mat.uniforms.uTime.value = clock;
+          }
+        } else if (sp.mat?.isShaderMaterial && sp.mat.uniforms?.uTime) {
+          sp.mat.uniforms.uTime.value = clock;
         }
         if (sp.comp.billboard === 'y-axis') {
           const cp = new THREE.Vector3(), wp = new THREE.Vector3();
@@ -1195,6 +1513,15 @@ function bootGame(sourceProject) {
         } else if (sp.comp.billboard === 'full') {
           sp.mesh.quaternion.copy(renderCam.quaternion);
         }
+      }
+      for (const px of rec.parallax || []) {
+        if (!px.tex) continue;
+        const cp = new THREE.Vector3(); renderCam.getWorldPosition(cp);
+        px.autoOff += (px.comp.autoScrollX || 0) * rawDt;
+        const w = Math.max(1, px.comp.width || 34), rep = Math.max(1, px.comp.repeatX || 4);
+        px.tex.offset.x = ((cp.x * (px.comp.scrollFactorX ?? 0.28) * rep) / w + px.autoOff) % 1;
+        px.mesh.position.x = cp.x * (1 - (px.comp.scrollFactorX ?? 0.28));
+        px.mesh.position.y = cp.y * (1 - (px.comp.scrollFactorY ?? 0.08)) * 0.35;
       }
       for (const p of rec.particles) {
         if (p.comp.playing && p.comp.loop && p.comp.emitRate > 0) {

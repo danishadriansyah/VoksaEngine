@@ -434,7 +434,17 @@ export function HudCanvasOverlay({
             </div>
 
             {/* Right Action Cluster */}
-            <div className="grid grid-cols-2 gap-2 pointer-events-auto">
+            <div className="grid grid-cols-3 gap-2 pointer-events-auto">
+              <button
+                type="button"
+                onPointerDown={() => onVirtualKey('ShiftLeft', true)}
+                onPointerUp={() => onVirtualKey('ShiftLeft', false)}
+                onPointerLeave={() => onVirtualKey('ShiftLeft', false)}
+                onPointerCancel={() => onVirtualKey('ShiftLeft', false)}
+                className="w-12 h-12 rounded-full bg-[#241f3a]/90 active:bg-[#a78bfa] border border-[#a78bfa] text-[#ddd6fe] active:text-[#1a0a00] font-mono text-[10px] font-bold touch-none"
+              >
+                DASH
+              </button>
               <button
                 type="button"
                 onPointerDown={() => onVirtualKey('KeyE', true)}

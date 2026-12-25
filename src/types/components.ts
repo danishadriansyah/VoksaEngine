@@ -114,6 +114,12 @@ export interface CameraComponent extends BaseComponent {
   useBounds?: boolean;
   boundsMin?: [number, number];
   boundsMax?: [number, number];
+  /** Phase 16: Cinemachine / Camera2D deadzone [halfWidth, halfHeight] before panning */
+  deadzone?: [number, number];
+  /** Phase 16: Horizontal lookahead distance in the direction target faces */
+  lookaheadX?: number;
+  /** Phase 16: Auto-shake camera when player/enemies take combat damage */
+  shakeOnDamage?: boolean;
 }
 
 export interface TilemapLayer {
@@ -214,6 +220,15 @@ export interface CharacterControllerComponent extends BaseComponent {
   jumpTag: string;
   attackTag: string;
   autoFlipX: boolean;
+  /** Phase 16: Configurable platformer feel & Dash */
+  coyoteTimeMs?: number;
+  jumpBufferMs?: number;
+  variableJumpCut?: number;
+  dashEnabled?: boolean;
+  dashSpeed?: number;
+  dashDurationMs?: number;
+  dashCooldownMs?: number;
+  hitstopOnHitMs?: number;
 }
 
 export interface HealthComponent extends BaseComponent {
@@ -294,6 +309,8 @@ export type EventActionType =
   | 'START_DIALOGUE'
   | 'PLAY_SFX'
   | 'PLAY_AUDIO'
+  | 'SHAKE_CAMERA'
+  | 'HITSTOP'
   | 'DESTROY_ENTITY';
 
 export interface VisualEventRule {

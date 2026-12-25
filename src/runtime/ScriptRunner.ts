@@ -40,6 +40,9 @@ export interface ScriptRuntimeContext {
   spawnPrefab: (prefabId: string, position?: Vec3) => EntityNode | null;
   damage: (entityId: string, amount: number) => void;
   loadScene: (sceneId: string, spawnPos?: Vec3) => void;
+  shakeCamera: (intensity?: number, durationMs?: number) => void;
+  hitstop: (durationMs?: number) => void;
+  setTimeScale: (scale: number) => void;
   victory: () => void;
   gameOver: () => void;
 }

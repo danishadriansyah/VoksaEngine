@@ -64,6 +64,10 @@ interface EntitySimState {
   groundEntityId: string | null;
   coyoteTimerMs: number;
   jumpBufferMs: number;
+  wasJumpHeld: boolean;
+  dashTimerMs: number;
+  dashCooldownMs: number;
+  dashDir: [number, number, number];
   attackTimerMs: number;
   invincibilityMs: number;
   hurtFlashMs: number;
@@ -167,6 +171,14 @@ export class GameplayRuntime {
   private sceneFadeTimerMs = 0;
   private statusToast: string | null = null;
   private statusToastTimerMs = 0;
+  private hitstopTimerMs = 0;
+  private timeScale = 1;
+  private shakeIntensity = 0;
+  private shakeDurationMs = 0;
+  private shakeRemainingMs = 0;
+  private shakePhase = 0;
+  private lastCameraShakeOffset: [number, number] = [0, 0];
+  private cameraLookaheadX = 0;
   private lastUiSignature = '';
 
   constructor(hooks: GameplayRuntimeHooks = {}) {
@@ -184,7 +196,43 @@ export class GameplayRuntime {
     this.sceneFadeTimerMs = 0;
     this.statusToast = null;
     this.statusToastTimerMs = 0;
+    this.hitstopTimerMs = 0;
+    this.timeScale = 1;
+    this.shakeIntensity = 0;
+    this.shakeDurationMs = 0;
+    this.shakeRemainingMs = 0;
+    this.shakePhase = 0;
+    this.lastCameraShakeOffset = [0, 0];
+    this.cameraLookaheadX = 0;
     this.lastUiSignature = '';
+  }
+
+  triggerCameraShake(intensity = 0.3, durationMs = 220): void {
+    const nextIntensity = Math.max(0.02, Math.min(3, intensity));
+    const nextDur = Math.max(40, Math.min(3000, durationMs));
+    if (nextIntensity >= this.shakeIntensity || this.shakeRemainingMs <= 0) {
+      this.shakeIntensity = nextIntensity;
+      this.shakeDurationMs = nextDur;
+      this.shakeRemainingMs = nextDur;
+    }
+  }
+
+  triggerHitstop(durationMs = 50): void {
+    const clamped = Math.max(0, Math.min(600, durationMs));
+    this.hitstopTimerMs = Math.max(this.hitstopTimerMs, clamped);
+  }
+
+  setTimeScale(scale: number): void {
+    this.timeScale = Math.max(0.05, Math.min(4, Number.isFinite(scale) ? scale : 1));
+  }
+
+  getTimeScale(): number {
+    return this.timeScale;
+  }
+
+  getActiveShakeIntensity(): number {
+    if (this.shakeRemainingMs <= 0 || this.shakeDurationMs <= 0) return 0;
+    return this.shakeIntensity * (this.shakeRemainingMs / this.shakeDurationMs);
   }
 
   private ensureHud(project: VoksaProject): HudConfig {
@@ -313,6 +361,28 @@ export class GameplayRuntime {
 
     this.hooks.onSpawnParticleBurst?.(target.id, 14, 'explosion');
     this.hooks.onPlayRetroSfx?.(health.current <= 0 ? 'explosion' : 'attack');
+
+    // Phase 16 GameFeel: Auto Camera Shake + Hitstop on Combat Impact
+    const scene = getActiveScene(project);
+    const mainCam = Object.values(scene.entities)
+      .flatMap((e) => e.components)
+      .find((c): c is CameraComponent => c.type === 'Camera' && c.enabled && c.isMain);
+    const isPlayerTarget = target.components.some(
+      (c) => c.type === 'CharacterController' && c.enabled
+    );
+    if (!mainCam || mainCam.shakeOnDamage !== false) {
+      this.triggerCameraShake(
+        health.current <= 0 ? 0.45 : isPlayerTarget ? 0.34 : 0.2,
+        health.current <= 0 ? 280 : 180
+      );
+    }
+    const playerCtrl = Object.values(scene.entities)
+      .flatMap((e) => e.components)
+      .find((c): c is CharacterControllerComponent => c.type === 'CharacterController' && c.enabled);
+    const hitstopMs = playerCtrl?.hitstopOnHitMs ?? 45;
+    if (hitstopMs > 0) {
+      this.triggerHitstop(health.current <= 0 ? Math.min(90, hitstopMs * 1.5) : hitstopMs);
+    }
 
     if (health.current <= 0) {
       const isPlayer = target.components.some(
@@ -718,6 +788,10 @@ export class GameplayRuntime {
         groundEntityId: null,
         coyoteTimerMs: 0,
         jumpBufferMs: 0,
+        wasJumpHeld: false,
+        dashTimerMs: 0,
+        dashCooldownMs: 0,
+        dashDir: [1, 0, 0],
         attackTimerMs: 0,
         invincibilityMs: 0,
         hurtFlashMs: 0,
@@ -845,6 +919,15 @@ export class GameplayRuntime {
       },
       loadScene: (sceneId, spawnPos) => {
         this.transitionToScene(project, sceneId, spawnPos);
+      },
+      shakeCamera: (intensity = 0.3, durationMs = 220) => {
+        this.triggerCameraShake(intensity, durationMs);
+      },
+      hitstop: (durationMs = 50) => {
+        this.triggerHitstop(durationMs);
+      },
+      setTimeScale: (scale) => {
+        this.setTimeScale(scale);
       },
       victory: () => {
         this.gameStatus = 'victory';
@@ -1033,6 +1116,15 @@ export class GameplayRuntime {
         }
         break;
       }
+      case 'SHAKE_CAMERA': {
+        const [iRaw, dRaw] = (rule.actionValue || '0.32,220').split(',');
+        this.triggerCameraShake(parseFloat(iRaw) || 0.32, parseFloat(dRaw) || 220);
+        break;
+      }
+      case 'HITSTOP': {
+        this.triggerHitstop(parseFloat(rule.actionValue) || 55);
+        break;
+      }
       case 'DESTROY_ENTITY':
         target.visible = false;
         break;
@@ -1132,6 +1224,17 @@ export class GameplayRuntime {
       this.emitUiIfChanged(project);
       return;
     }
+
+    // Phase 16: Hitstop impact freeze-frame (camera shake still vibrates during freeze!)
+    if (this.hitstopTimerMs > 0) {
+      this.hitstopTimerMs = Math.max(0, this.hitstopTimerMs - dt * 1000);
+      this.stepCameraFollow(getActiveScene(project), dt);
+      this.emitUiIfChanged(project);
+      return;
+    }
+
+    // Apply timeScale to simulation dt (keeps UI/fade in real time above)
+    dt = dt * this.timeScale;
 
     // Hotbar quick-select (1-5) & use item (Q / U)
     for (let i = 0; i < 5; i++) {
@@ -1908,10 +2011,69 @@ export class GameplayRuntime {
       (ctrl.mode === 'platformer' &&
         (input.keysPressedThisFrame.has('KeyW') ||
           input.keysPressedThisFrame.has('ArrowUp')));
+    const jumpHeld =
+      input.keysDown.has('Space') ||
+      (ctrl.mode === 'platformer' &&
+        (input.keysDown.has('KeyW') || input.keysDown.has('ArrowUp')));
+    const dashPressed =
+      input.keysPressedThisFrame.has('ShiftLeft') ||
+      input.keysPressedThisFrame.has('ShiftRight');
     const attackPressed =
       input.keysPressedThisFrame.has('KeyJ') ||
       input.keysPressedThisFrame.has('Enter');
     const firePressed = input.keysPressedThisFrame.has('KeyK');
+
+    if (sim.dashCooldownMs > 0) {
+      sim.dashCooldownMs = Math.max(0, sim.dashCooldownMs - dt * 1000);
+    }
+    if (sim.dashTimerMs > 0) {
+      sim.dashTimerMs = Math.max(0, sim.dashTimerMs - dt * 1000);
+    }
+
+    const moveX = (right ? 1 : 0) - (left ? 1 : 0);
+    const moveYOrZ = (down ? 1 : 0) - (up ? 1 : 0);
+
+    if (
+      ctrl.dashEnabled !== false &&
+      dashPressed &&
+      sim.dashCooldownMs <= 0 &&
+      sim.dashTimerMs <= 0
+    ) {
+      const dur = Math.max(60, ctrl.dashDurationMs ?? 150);
+      sim.dashTimerMs = dur;
+      sim.dashCooldownMs = Math.max(dur + 80, ctrl.dashCooldownMs ?? 650);
+      sim.invincibilityMs = Math.max(sim.invincibilityMs, dur + 40);
+      if (ctrl.mode === 'platformer') {
+        const dx = moveX !== 0 ? Math.sign(moveX) : sim.facingDir === 'left' ? -1 : 1;
+        sim.dashDir = [dx, 0, 0];
+      } else if (ctrl.mode === 'topdown') {
+        let dx = moveX;
+        let dy = -moveYOrZ;
+        const len = Math.hypot(dx, dy);
+        if (len > 0.01) {
+          dx /= len;
+          dy /= len;
+        } else {
+          dx = sim.facingDir === 'left' ? -1 : sim.facingDir === 'right' ? 1 : 0;
+          dy = sim.facingDir === 'up' ? 1 : sim.facingDir === 'down' ? -1 : 0;
+        }
+        sim.dashDir = scene.cameraMode === '2D' ? [dx, dy, 0] : [dx, 0, -dy];
+      } else {
+        let dx = moveX;
+        let dz = moveYOrZ;
+        const len = Math.hypot(dx, dz);
+        if (len > 0.01) {
+          dx /= len;
+          dz /= len;
+        } else {
+          dx = sim.facingDir === 'left' ? -1 : 1;
+          dz = 0;
+        }
+        sim.dashDir = [dx, 0, dz];
+      }
+      this.hooks.onPlayRetroSfx?.('jump');
+      this.hooks.onSpawnParticleBurst?.(entity.id, 10, 'arcane');
+    }
 
     if (attackPressed && sim.attackTimerMs <= 0) {
       sim.attackTimerMs = Math.max(80, ctrl.attackDurationMs || 280);
@@ -1946,35 +2108,43 @@ export class GameplayRuntime {
       sim.knockbackVel[0] = 0;
     }
 
-    const moveX = (right ? 1 : 0) - (left ? 1 : 0);
-    const moveYOrZ = (down ? 1 : 0) - (up ? 1 : 0);
-
     const { solids: rawSolids } = collectSceneColliders(scene, entity.id);
     // Do not treat EnemyAI hurtboxes as solid platforms so contact damage + knockback fires cleanly
     const solids = rawSolids.filter(
       (s) => !scene.entities[s.entityId]?.components.some((c) => c.type === 'EnemyAI' && c.enabled)
     );
     let moving = false;
+    const coyoteMax = Math.max(0, ctrl.coyoteTimeMs ?? 120);
+    const bufferMax = Math.max(0, ctrl.jumpBufferMs ?? 120);
+    const dashSpeed = Math.max(ctrl.moveSpeed, ctrl.dashSpeed ?? 13.5);
+    const isDashing = sim.dashTimerMs > 0;
 
     if (ctrl.mode === 'platformer') {
-      sim.velocity[0] = moveX * ctrl.moveSpeed + sim.knockbackVel[0];
+      sim.velocity[0] = isDashing
+        ? sim.dashDir[0] * dashSpeed
+        : moveX * ctrl.moveSpeed + sim.knockbackVel[0];
       sim.velocity[2] = 0;
-      moving = moveX !== 0;
+      moving = moveX !== 0 || isDashing;
 
       const dropThrough =
-        down && input.keysPressedThisFrame.has('Space') && sim.grounded;
+        !isDashing &&
+        down &&
+        input.keysPressedThisFrame.has('Space') &&
+        sim.grounded;
 
-      if (dropThrough) {
+      if (isDashing) {
+        sim.velocity[1] = 0;
+      } else if (dropThrough) {
         sim.velocity[1] = -2.2;
         sim.grounded = false;
         sim.groundEntityId = null;
         sim.coyoteTimerMs = 0;
         sim.jumpBufferMs = 0;
       } else {
-        if (sim.grounded) sim.coyoteTimerMs = 110;
+        if (sim.grounded) sim.coyoteTimerMs = coyoteMax;
         else sim.coyoteTimerMs = Math.max(0, sim.coyoteTimerMs - dt * 1000);
 
-        if (jumpPressed) sim.jumpBufferMs = 120;
+        if (jumpPressed) sim.jumpBufferMs = bufferMax;
         else sim.jumpBufferMs = Math.max(0, sim.jumpBufferMs - dt * 1000);
 
         if (sim.jumpBufferMs > 0 && sim.coyoteTimerMs > 0) {
@@ -1985,10 +2155,16 @@ export class GameplayRuntime {
           sim.jumpBufferMs = 0;
           this.hooks.onPlayRetroSfx?.('jump');
           this.hooks.onSpawnParticleBurst?.(entity.id, 10, 'dust');
+        } else if (!jumpHeld && sim.wasJumpHeld && sim.velocity[1] > 1.5) {
+          // Variable Jump Height: releasing jump early trims upward velocity
+          const cut = Math.max(0.15, Math.min(1, ctrl.variableJumpCut ?? 0.5));
+          sim.velocity[1] *= cut;
         }
       }
 
-      sim.velocity[1] += ctrl.gravity * dt;
+      if (!isDashing) {
+        sim.velocity[1] += ctrl.gravity * dt;
+      }
 
       const result = moveAndSlide(
         scene,
@@ -2010,10 +2186,15 @@ export class GameplayRuntime {
         ix /= len;
         iy /= len;
       }
-      moving = len > 0.01;
+      moving = len > 0.01 || isDashing;
 
-      const delta: Vec3 =
-        scene.cameraMode === '2D'
+      const delta: Vec3 = isDashing
+        ? [
+            sim.dashDir[0] * dashSpeed * dt,
+            sim.dashDir[1] * dashSpeed * dt,
+            sim.dashDir[2] * dashSpeed * dt,
+          ]
+        : scene.cameraMode === '2D'
           ? [ix * ctrl.moveSpeed * dt, iy * ctrl.moveSpeed * dt, 0]
           : [ix * ctrl.moveSpeed * dt, 0, -iy * ctrl.moveSpeed * dt];
 
@@ -2027,7 +2208,7 @@ export class GameplayRuntime {
         sim.facingDir = ix > 0 ? 'right' : 'left';
       }
     } else {
-      // thirdperson3d: XZ movement + Space jump + gravity
+      // thirdperson3d: XZ movement + Space jump + Dash + gravity
       let ix = moveX;
       let iz = moveYOrZ;
       const len = Math.hypot(ix, iz);
@@ -2035,25 +2216,32 @@ export class GameplayRuntime {
         ix /= len;
         iz /= len;
       }
-      moving = len > 0.01;
-      sim.velocity[0] = ix * ctrl.moveSpeed;
-      sim.velocity[2] = iz * ctrl.moveSpeed;
+      moving = len > 0.01 || isDashing;
+      sim.velocity[0] = isDashing ? sim.dashDir[0] * dashSpeed : ix * ctrl.moveSpeed;
+      sim.velocity[2] = isDashing ? sim.dashDir[2] * dashSpeed : iz * ctrl.moveSpeed;
 
-      if (sim.grounded) sim.coyoteTimerMs = 110;
+      if (sim.grounded) sim.coyoteTimerMs = coyoteMax;
       else sim.coyoteTimerMs = Math.max(0, sim.coyoteTimerMs - dt * 1000);
-      if (jumpPressed) sim.jumpBufferMs = 120;
+      if (jumpPressed) sim.jumpBufferMs = bufferMax;
       else sim.jumpBufferMs = Math.max(0, sim.jumpBufferMs - dt * 1000);
 
-      if (sim.jumpBufferMs > 0 && sim.coyoteTimerMs > 0) {
+      if (!isDashing && sim.jumpBufferMs > 0 && sim.coyoteTimerMs > 0) {
         sim.velocity[1] = ctrl.jumpForce;
         sim.grounded = false;
         sim.coyoteTimerMs = 0;
         sim.jumpBufferMs = 0;
         this.hooks.onPlayRetroSfx?.('jump');
         this.hooks.onSpawnParticleBurst?.(entity.id, 10, 'dust');
+      } else if (!jumpHeld && sim.wasJumpHeld && sim.velocity[1] > 1.5) {
+        const cut = Math.max(0.15, Math.min(1, ctrl.variableJumpCut ?? 0.5));
+        sim.velocity[1] *= cut;
       }
 
-      sim.velocity[1] += ctrl.gravity * dt;
+      if (!isDashing) {
+        sim.velocity[1] += ctrl.gravity * dt;
+      } else {
+        sim.velocity[1] = 0;
+      }
 
       const result = moveAndSlide(
         scene,
@@ -2067,6 +2255,8 @@ export class GameplayRuntime {
       if (result.grounded && sim.velocity[1] < 0) sim.velocity[1] = 0;
       if (result.hitCeiling && sim.velocity[1] > 0) sim.velocity[1] = 0;
     }
+
+    sim.wasJumpHeld = jumpHeld;
 
     if (moveX > 0) sim.facingDir = 'right';
     else if (moveX < 0) sim.facingDir = 'left';
@@ -2115,32 +2305,82 @@ export class GameplayRuntime {
   }
 
   private stepCameraFollow(scene: Scene, dt: number): void {
+    // Advance camera shake decay timer
+    let shakeX = 0;
+    let shakeY = 0;
+    if (this.shakeRemainingMs > 0 && this.shakeDurationMs > 0) {
+      this.shakeRemainingMs = Math.max(0, this.shakeRemainingMs - dt * 1000);
+      this.shakePhase += dt * 52;
+      const decay = this.shakeRemainingMs / this.shakeDurationMs;
+      const amp = this.shakeIntensity * decay * decay;
+      shakeX = Math.sin(this.shakePhase * 1.7) * amp;
+      shakeY = Math.cos(this.shakePhase * 2.3) * amp * 0.75;
+    }
+
     for (const entity of Object.values(scene.entities)) {
       if (!entity.visible) continue;
       const cam = entity.components.find(
         (c): c is CameraComponent =>
-          c.type === 'Camera' && c.enabled && Boolean(c.followTargetId)
+          c.type === 'Camera' && c.enabled && (Boolean(c.followTargetId) || c.isMain)
       );
-      if (!cam || !cam.followTargetId) continue;
+      if (!cam) continue;
 
-      const target = scene.entities[cam.followTargetId];
-      if (!target) continue;
+      // Strip previous frame shake before computing base follow position
+      const baseX = entity.transform.position[0] - this.lastCameraShakeOffset[0];
+      const baseY = entity.transform.position[1] - this.lastCameraShakeOffset[1];
+      let nextX = baseX;
+      let nextY = baseY;
+      let nextZ = entity.transform.position[2];
 
-      const offset = cam.followOffset ?? [0, 3.2, 7.5];
-      let desiredX = target.transform.position[0] + offset[0];
-      let desiredY = target.transform.position[1] + offset[1];
-      const desiredZ = target.transform.position[2] + offset[2];
+      if (cam.followTargetId) {
+        const target = scene.entities[cam.followTargetId];
+        if (target) {
+          const offset = cam.followOffset ?? [0, 3.2, 7.5];
+          const targetSim = this.simStates.get(target.id);
+          const lookDist = cam.lookaheadX ?? 0;
+          const desiredLook =
+            lookDist > 0 && targetSim
+              ? (targetSim.facingDir === 'left' ? -1 : 1) * lookDist
+              : 0;
+          this.cameraLookaheadX +=
+            (desiredLook - this.cameraLookaheadX) * (1 - Math.exp(-5 * dt));
 
-      if (cam.useBounds && cam.boundsMin && cam.boundsMax) {
-        desiredX = Math.max(cam.boundsMin[0], Math.min(cam.boundsMax[0], desiredX));
-        desiredY = Math.max(cam.boundsMin[1], Math.min(cam.boundsMax[1], desiredY));
+          let desiredX = target.transform.position[0] + offset[0] + this.cameraLookaheadX;
+          let desiredY = target.transform.position[1] + offset[1];
+          const desiredZ = target.transform.position[2] + offset[2];
+
+          // Cinemachine / Camera2D Deadzone
+          const dzX = Math.max(0, cam.deadzone?.[0] ?? 0);
+          const dzY = Math.max(0, cam.deadzone?.[1] ?? 0);
+          if (dzX > 0) {
+            const diffX = desiredX - baseX;
+            if (Math.abs(diffX) <= dzX) desiredX = baseX;
+            else desiredX = baseX + (diffX - Math.sign(diffX) * dzX);
+          }
+          if (dzY > 0) {
+            const diffY = desiredY - baseY;
+            if (Math.abs(diffY) <= dzY) desiredY = baseY;
+            else desiredY = baseY + (diffY - Math.sign(diffY) * dzY);
+          }
+
+          if (cam.useBounds && cam.boundsMin && cam.boundsMax) {
+            desiredX = Math.max(cam.boundsMin[0], Math.min(cam.boundsMax[0], desiredX));
+            desiredY = Math.max(cam.boundsMin[1], Math.min(cam.boundsMax[1], desiredY));
+          }
+
+          const smooth = Math.max(0.5, cam.followSmoothing ?? 7);
+          const t = 1 - Math.exp(-smooth * dt);
+          nextX = baseX + (desiredX - baseX) * t;
+          nextY = baseY + (desiredY - baseY) * t;
+          nextZ = entity.transform.position[2] + (desiredZ - entity.transform.position[2]) * t;
+        }
       }
 
-      const smooth = Math.max(0.5, cam.followSmoothing ?? 7);
-      const t = 1 - Math.exp(-smooth * dt);
-      entity.transform.position[0] += (desiredX - entity.transform.position[0]) * t;
-      entity.transform.position[1] += (desiredY - entity.transform.position[1]) * t;
-      entity.transform.position[2] += (desiredZ - entity.transform.position[2]) * t;
+      entity.transform.position[0] = nextX + shakeX;
+      entity.transform.position[1] = nextY + shakeY;
+      entity.transform.position[2] = nextZ;
     }
+
+    this.lastCameraShakeOffset = [shakeX, shakeY];
   }
 }
