@@ -14,6 +14,10 @@ import {
   resolveInputMap,
   wasActionPressed,
 } from '../engine/inputMap';
+import {
+  getEffectiveLocalization,
+  resolveLocalizedText,
+} from '../engine/localization';
 import { computePathLength, samplePathPoint } from '../engine/pathSpline';
 import { traverseVisualScriptGraph } from '../engine/visualScriptGraph';
 import type {
@@ -22,6 +26,7 @@ import type {
   AudioSourceComponent,
   CameraComponent,
   CharacterControllerComponent,
+  CutsceneSequencerComponent,
   DialogueTriggerComponent,
   EnemyAIComponent,
   EventGraphComponent,
@@ -31,6 +36,7 @@ import type {
   ParticlePreset,
   PathFollowerComponent,
   PortalTriggerComponent,
+  PressurePlateComponent,
   ProjectileComponent,
   RigidBodyComponent,
   ScriptComponent,
@@ -120,6 +126,7 @@ export interface RuntimeUiSnapshot {
   gameStatus: GameStatus;
   activeSceneName: string;
   sceneFadeActive: boolean;
+  cutsceneLetterbox: boolean;
   statusToast: string | null;
 }
 
@@ -198,6 +205,16 @@ export class GameplayRuntime {
   private shakePhase = 0;
   private lastCameraShakeOffset: [number, number] = [0, 0];
   private cameraLookaheadX = 0;
+  private activeCutscene: {
+    entityId: string;
+    compId: string;
+    stepIdx: number;
+    stepElapsed: number;
+    stepInit: boolean;
+    panStart: Vec3 | null;
+    lockInput: boolean;
+    letterbox: boolean;
+  } | null = null;
   private lastUiSignature = '';
 
   constructor(hooks: GameplayRuntimeHooks = {}) {
@@ -223,7 +240,45 @@ export class GameplayRuntime {
     this.shakePhase = 0;
     this.lastCameraShakeOffset = [0, 0];
     this.cameraLookaheadX = 0;
+    this.activeCutscene = null;
     this.lastUiSignature = '';
+  }
+
+  startCutscene(project: VoksaProject, nameOrEntityId: string): boolean {
+    const scene = getActiveScene(project);
+    const q = nameOrEntityId.trim().toLowerCase();
+    for (const ent of Object.values(scene.entities)) {
+      if (!ent.visible) continue;
+      const cs = ent.components.find(
+        (c): c is CutsceneSequencerComponent =>
+          c.type === 'CutsceneSequencer' && c.enabled && c.steps.length > 0
+      );
+      if (!cs) continue;
+      if (
+        !q ||
+        ent.id === nameOrEntityId ||
+        ent.name.toLowerCase() === q ||
+        cs.cutsceneName.toLowerCase() === q
+      ) {
+        this.activeCutscene = {
+          entityId: ent.id,
+          compId: cs.id,
+          stepIdx: 0,
+          stepElapsed: 0,
+          stepInit: false,
+          panStart: null,
+          lockInput: cs.lockPlayerInput,
+          letterbox: cs.letterboxBars,
+        };
+        this.emitUiIfChanged(project);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  isCutsceneActive(): boolean {
+    return this.activeCutscene !== null;
   }
 
   triggerCameraShake(intensity = 0.3, durationMs = 220): void {
@@ -270,27 +325,44 @@ export class GameplayRuntime {
     const hud = this.ensureHud(project);
     const scene = getActiveScene(project);
     const fadeActive = this.sceneFadeTimerMs > 0;
+    const letterbox = Boolean(this.activeCutscene?.letterbox);
+    const loc = project.localization;
+    const localeKey = loc?.activeLocale ?? 'en';
     const hotbarSig = (hud.hotbarSlots ?? [])
       .map((s) => `${s.id}:${s.count}`)
       .join(',');
-    const sig = `${hud.enabled}:${hud.hpCurrent}/${hud.hpMax}:${hud.scoreValue}:${hud.bannerText}:${hud.activeHotbarIndex ?? 0}:${hotbarSig}:${this.activeDialogue?.assetId ?? ''}:${this.activeDialogue?.node.id ?? ''}:${this.interactPrompt ?? ''}:${this.gameStatus}:${scene.name}:${fadeActive}:${this.statusToast ?? ''}`;
+    const sig = `${localeKey}:${hud.enabled}:${hud.hpCurrent}/${hud.hpMax}:${hud.scoreValue}:${hud.bannerText}:${hud.activeHotbarIndex ?? 0}:${hotbarSig}:${this.activeDialogue?.assetId ?? ''}:${this.activeDialogue?.node.id ?? ''}:${this.interactPrompt ?? ''}:${this.gameStatus}:${scene.name}:${fadeActive}:${letterbox}:${this.statusToast ?? ''}`;
     if (sig === this.lastUiSignature) return;
     this.lastUiSignature = sig;
     this.hooks.onUiChange?.({
       hud: {
         ...hud,
+        hpLabel: resolveLocalizedText(hud.hpLabel, loc),
+        scoreLabel: resolveLocalizedText(hud.scoreLabel, loc),
+        bannerText: resolveLocalizedText(hud.bannerText, loc),
         hotbarSlots: (hud.hotbarSlots ?? []).map((s) => ({ ...s })),
       },
       activeDialogue: this.activeDialogue
         ? {
             ...this.activeDialogue,
-            node: { ...this.activeDialogue.node },
+            node: {
+              ...this.activeDialogue.node,
+              speaker: resolveLocalizedText(this.activeDialogue.node.speaker, loc),
+              text: resolveLocalizedText(this.activeDialogue.node.text, loc),
+              choices: this.activeDialogue.node.choices?.map((ch) => ({
+                ...ch,
+                label: resolveLocalizedText(ch.label, loc),
+              })),
+            },
           }
         : null,
-      interactPrompt: this.interactPrompt,
+      interactPrompt: this.interactPrompt
+        ? resolveLocalizedText(this.interactPrompt, loc)
+        : null,
       gameStatus: this.gameStatus,
       activeSceneName: scene.name,
       sceneFadeActive: fadeActive,
+      cutsceneLetterbox: letterbox,
       statusToast: this.statusToast,
     });
   }
@@ -987,6 +1059,13 @@ export class GameplayRuntime {
       setTimeScale: (scale) => {
         this.setTimeScale(scale);
       },
+      playCutscene: (nameOrEntityId) => this.startCutscene(project, nameOrEntityId),
+      t: (keyOrText) => resolveLocalizedText(keyOrText, project.localization),
+      setLocale: (locale) => {
+        const eff = getEffectiveLocalization(project.localization);
+        project.localization = { ...eff, activeLocale: locale };
+        this.emitUiIfChanged(project);
+      },
       victory: () => {
         this.gameStatus = 'victory';
         this.hooks.onPlayRetroSfx?.('checkpoint');
@@ -1408,6 +1487,13 @@ export class GameplayRuntime {
           const sim = this.getSimState(entity.id);
           sim.animatorStateId = animator.defaultStateId || animator.states[0].id;
         }
+        const cs = entity.components.find(
+          (c): c is CutsceneSequencerComponent =>
+            c.type === 'CutsceneSequencer' && c.enabled && c.playOnStart && c.steps.length > 0
+        );
+        if (cs && !this.activeCutscene) {
+          this.startCutscene(project, entity.id);
+        }
         this.fireEventRules(project, scene, entity, 'onStart');
         for (const comp of entity.components) {
           if (comp.type === 'AudioSource' && comp.enabled && comp.playOnStart && comp.assetId) {
@@ -1543,11 +1629,14 @@ export class GameplayRuntime {
         const sim = this.getSimState(entity.id);
         const g = (project.settings.gravity ?? -20) * rb.gravityScale;
         sim.velocity[1] += g * dt;
+        const fric = Math.max(0.5, rb.pushFriction ?? 8);
+        sim.velocity[0] *= Math.exp(-fric * dt);
+        sim.velocity[2] *= Math.exp(-fric * dt);
         const { solids: rawSolids } = collectSceneColliders(scene, entity.id);
-    // Do not treat EnemyAI hurtboxes as solid platforms so contact damage + knockback fires cleanly
-    const solids = rawSolids.filter(
-      (s) => !scene.entities[s.entityId]?.components.some((c) => c.type === 'EnemyAI' && c.enabled)
-    );
+        // Do not treat EnemyAI hurtboxes as solid platforms so contact damage + knockback fires cleanly
+        const solids = rawSolids.filter(
+          (s) => !scene.entities[s.entityId]?.components.some((c) => c.type === 'EnemyAI' && c.enabled)
+        );
         const result = moveAndSlide(
           scene,
           entity,
@@ -1564,6 +1653,10 @@ export class GameplayRuntime {
         if (result.hitCeiling && sim.velocity[1] > 0) sim.velocity[1] = 0;
       }
     }
+
+    // 2.5 Step Pressure Plates (Zelda / Sokoban puzzle switches) & Cutscene Sequencer
+    this.stepPressurePlates(project, scene);
+    const cutscenePanning = this.stepActiveCutscene(project, scene, dt);
 
     // 3. Trigger Volume Detection (Enter / Exit + DialogueTrigger prompts)
     const { triggers } = collectSceneColliders(scene);
@@ -1694,8 +1787,10 @@ export class GameplayRuntime {
       this.stepAnimationAndAnimator(project, entity, dt);
     }
 
-    // 5. Camera Follow & Bounds + HUD sync
-    this.stepCameraFollow(scene, dt);
+    // 5. Camera Follow & Bounds + HUD sync (paused during cutscene camera_pan)
+    if (!cutscenePanning) {
+      this.stepCameraFollow(scene, dt);
+    }
     this.emitUiIfChanged(project);
   }
 
@@ -2134,6 +2229,9 @@ export class GameplayRuntime {
     dt: number
   ): void {
     const sim = this.getSimState(entity.id);
+    if (this.activeCutscene?.lockInput) {
+      return;
+    }
     const inputMap = resolveInputMap(project.settings.inputMap);
     const left = isActionDown(input.keysDown, inputMap, 'moveLeft');
     const right = isActionDown(input.keysDown, inputMap, 'moveRight');
@@ -2259,6 +2357,42 @@ export class GameplayRuntime {
     }
     if (hazardTileDamage > 0) {
       this.applyDamage(project, entity, hazardTileDamage, 0, 3.2);
+    }
+
+    // Phase 21: Pushable Physics Crates (push dynamic pushable RigidBody when walking into it)
+    if (moveX !== 0 || (ctrl.mode !== 'platformer' && moveYOrZ !== 0)) {
+      const pushDistX = moveX !== 0 ? Math.sign(moveX) * ctrl.moveSpeed * 0.65 * dt : 0;
+      const pushDistZ =
+        ctrl.mode !== 'platformer' && moveYOrZ !== 0
+          ? Math.sign(moveYOrZ) * ctrl.moveSpeed * 0.65 * dt
+          : 0;
+      const probeBox = {
+        ...charBoxNow,
+        minX: charBoxNow.minX + Math.min(0, pushDistX) - (moveX < 0 ? 0.08 : 0),
+        maxX: charBoxNow.maxX + Math.max(0, pushDistX) + (moveX > 0 ? 0.08 : 0),
+        minZ: charBoxNow.minZ + Math.min(0, pushDistZ) - (moveYOrZ < 0 ? 0.08 : 0),
+        maxZ: charBoxNow.maxZ + Math.max(0, pushDistZ) + (moveYOrZ > 0 ? 0.08 : 0),
+      };
+      for (const s of solids) {
+        if (s.source !== 'collider' || !aabbIntersects(probeBox, s)) continue;
+        const crate = scene.entities[s.entityId];
+        if (!crate) continue;
+        const crateRb = crate.components.find(
+          (c): c is RigidBodyComponent =>
+            c.type === 'RigidBody' && c.enabled && Boolean(c.pushable)
+        );
+        if (!crateRb) continue;
+        const crateSolids = collectSceneColliders(scene, crate.id).solids.filter(
+          (cs) => cs.entityId !== entity.id
+        );
+        const crateRes = moveAndSlide(
+          scene,
+          crate,
+          [pushDistX, 0, crateRb.lockZ ? 0 : pushDistZ],
+          crateSolids
+        );
+        crate.transform.position = crateRes.position;
+      }
     }
 
     let moving = false;
@@ -2486,6 +2620,158 @@ export class GameplayRuntime {
       }
       sprite.playing = true;
     }
+  }
+
+  private stepPressurePlates(project: VoksaProject, scene: Scene): void {
+    const entities = Object.values(scene.entities);
+    const weightActors = entities.filter(
+      (e) =>
+        e.visible &&
+        e.components.some(
+          (c) =>
+            c.enabled &&
+            (c.type === 'CharacterController' ||
+              (c.type === 'RigidBody' && Boolean(c.pushable)))
+        )
+    );
+
+    for (const plateEnt of entities) {
+      if (!plateEnt.visible) continue;
+      const plate = plateEnt.components.find(
+        (c): c is PressurePlateComponent => c.type === 'PressurePlate' && c.enabled
+      );
+      if (!plate) continue;
+
+      const [px, py, pz] = plateEnt.transform.position;
+      const plateBox = {
+        entityId: plateEnt.id,
+        minX: px - 0.65,
+        maxX: px + 0.65,
+        minY: py - 0.35,
+        maxY: py + 0.65,
+        minZ: pz - 0.65,
+        maxZ: pz + 0.65,
+        isTrigger: true,
+        source: 'collider' as const,
+      };
+
+      const isNowPressed = weightActors.some(
+        (actor) => actor.id !== plateEnt.id && aabbIntersects(getCharacterAabb(scene, actor), plateBox)
+      );
+
+      const wasPressed = Boolean(plate.pressed);
+      if (isNowPressed && !wasPressed) {
+        plate.pressed = true;
+        this.hooks.onPlayRetroSfx?.('checkpoint');
+        this.hooks.onSpawnParticleBurst?.(plateEnt.id, 12, 'arcane');
+        const target =
+          scene.entities[plate.targetEntityId] ??
+          entities.find(
+            (e) => e.name.toLowerCase() === (plate.targetEntityId || '').toLowerCase()
+          );
+        if (plate.action === 'hideTarget' && target) target.visible = false;
+        else if (plate.action === 'showTarget' && target) target.visible = true;
+        else if (plate.action === 'toggleLight' && target) {
+          const l = target.components.find((c): c is LightComponent => c.type === 'Light');
+          if (l) l.intensity = l.intensity > 0.5 ? 0 : 2.6;
+        } else if (plate.action === 'addScore') {
+          this.ensureHud(project).scoreValue += parseFloat(plate.actionValue || '50') || 50;
+          this.hooks.onPlayRetroSfx?.('coin');
+        } else if (plate.action === 'playCutscene') {
+          this.startCutscene(project, plate.actionValue || plate.targetEntityId || '');
+        }
+      } else if (!isNowPressed && wasPressed && !plate.stayPressed) {
+        plate.pressed = false;
+        const target =
+          scene.entities[plate.targetEntityId] ??
+          entities.find(
+            (e) => e.name.toLowerCase() === (plate.targetEntityId || '').toLowerCase()
+          );
+        if (plate.action === 'hideTarget' && target) target.visible = true;
+        else if (plate.action === 'showTarget' && target) target.visible = false;
+      }
+    }
+  }
+
+  private stepActiveCutscene(
+    project: VoksaProject,
+    scene: Scene,
+    dt: number
+  ): boolean {
+    if (!this.activeCutscene) return false;
+    const ent = scene.entities[this.activeCutscene.entityId];
+    const cs = ent?.components.find(
+      (c): c is CutsceneSequencerComponent =>
+        c.id === this.activeCutscene?.compId && c.type === 'CutsceneSequencer'
+    );
+    if (!cs || this.activeCutscene.stepIdx >= cs.steps.length) {
+      this.activeCutscene = null;
+      return false;
+    }
+
+    const step = cs.steps[this.activeCutscene.stepIdx];
+    const dur = Math.max(0.05, step.durationSec || 0.5);
+    let panning = false;
+
+    if (!this.activeCutscene.stepInit) {
+      this.activeCutscene.stepInit = true;
+      this.activeCutscene.stepElapsed = 0;
+      if (step.kind === 'banner') {
+        this.ensureHud(project).bannerText = step.value;
+      } else if (step.kind === 'shake') {
+        const [iR, dR] = (step.value || '0.3,240').split(',');
+        this.triggerCameraShake(parseFloat(iR) || 0.3, parseFloat(dR) || 240);
+      } else if (step.kind === 'sfx') {
+        this.hooks.onPlayRetroSfx?.((step.value.trim() || 'checkpoint') as RetroSfxName);
+      } else if (step.kind === 'fade') {
+        this.sceneFadeTimerMs = Math.max(250, dur * 1000);
+      } else if (step.kind === 'dialogue' && step.value.trim()) {
+        this.startDialogue(project, step.value.trim());
+      } else if (step.kind === 'camera_pan') {
+        const camEnt = Object.values(scene.entities).find((e) =>
+          e.components.some((c) => c.type === 'Camera' && c.enabled && c.isMain)
+        );
+        this.activeCutscene.panStart = camEnt ? [...camEnt.transform.position] : null;
+      }
+    }
+
+    if (step.kind === 'dialogue') {
+      if (this.activeDialogue) return false;
+      this.activeCutscene.stepIdx += 1;
+      this.activeCutscene.stepInit = false;
+      if (this.activeCutscene.stepIdx >= cs.steps.length) {
+        this.activeCutscene = null;
+      }
+      return false;
+    }
+
+    this.activeCutscene.stepElapsed += dt;
+    if (step.kind === 'camera_pan') {
+      panning = true;
+      const camEnt = Object.values(scene.entities).find((e) =>
+        e.components.some((c) => c.type === 'Camera' && c.enabled && c.isMain)
+      );
+      if (camEnt && this.activeCutscene.panStart) {
+        const targetPos = parseVec3String(step.value, camEnt.transform.position);
+        const t = Math.min(1, this.activeCutscene.stepElapsed / dur);
+        const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        camEnt.transform.position = [
+          this.activeCutscene.panStart[0] + (targetPos[0] - this.activeCutscene.panStart[0]) * e,
+          this.activeCutscene.panStart[1] + (targetPos[1] - this.activeCutscene.panStart[1]) * e,
+          this.activeCutscene.panStart[2] + (targetPos[2] - this.activeCutscene.panStart[2]) * e,
+        ];
+      }
+    }
+
+    if (this.activeCutscene.stepElapsed >= dur) {
+      this.activeCutscene.stepIdx += 1;
+      this.activeCutscene.stepInit = false;
+      this.activeCutscene.panStart = null;
+      if (this.activeCutscene.stepIdx >= cs.steps.length) {
+        this.activeCutscene = null;
+      }
+    }
+    return panning;
   }
 
   private stepPathFollower(

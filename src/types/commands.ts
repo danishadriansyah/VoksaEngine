@@ -5,6 +5,7 @@ import type {
   DayNightCycleConfig,
   EntityPreset,
   HudConfig,
+  LocalizationConfig,
   PostProcessingConfig,
   ProjectDataTables,
   ProjectSettings,
@@ -137,6 +138,10 @@ export type SceneCommand =
   | {
       type: 'UPDATE_DATA_TABLES';
       patch: Partial<ProjectDataTables>;
+    }
+  | {
+      type: 'UPDATE_LOCALIZATION';
+      patch: Partial<LocalizationConfig>;
     };
 
 export interface SceneCommandResult {

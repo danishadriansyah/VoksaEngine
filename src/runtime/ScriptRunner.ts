@@ -5,6 +5,7 @@ import type {
   EntityNode,
   InputActionName,
   InventorySlot,
+  LocaleCode,
   Scene,
   Vec3,
 } from '../types/project';
@@ -59,6 +60,9 @@ export interface ScriptRuntimeContext {
   shakeCamera: (intensity?: number, durationMs?: number) => void;
   hitstop: (durationMs?: number) => void;
   setTimeScale: (scale: number) => void;
+  playCutscene: (nameOrEntityId: string) => boolean;
+  t: (keyOrText: string) => string;
+  setLocale: (locale: LocaleCode) => void;
   victory: () => void;
   gameOver: () => void;
 }

@@ -1,16 +1,21 @@
-import { Dice5, Plus, ScrollText, Sword, Trash2 } from 'lucide-react';
+import { Dice5, Languages, Plus, ScrollText, Sword, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { createDefaultHud, generateId } from '../engine/commandDispatcher';
 import { getEffectiveDataTables, rollLootTable } from '../engine/dataTables';
+import {
+  getEffectiveLocalization,
+  LOCALE_ORDER,
+} from '../engine/localization';
 import { useEngineStore } from '../store/useEngineStore';
 import type {
   DataItemRecord,
   DataLootTableRecord,
   DataQuestRecord,
   InventorySlot,
+  LocaleCode,
 } from '../types/project';
 
-type SubTab = 'items' | 'quests' | 'loot';
+type SubTab = 'items' | 'quests' | 'loot' | 'i18n';
 
 export function DataTablesDock() {
   const project = useEngineStore((s) => s.runtimeProject ?? s.project);
@@ -19,12 +24,33 @@ export function DataTablesDock() {
   const [subTab, setSubTab] = useState<SubTab>('items');
 
   const tables = getEffectiveDataTables(project.dataTables);
+  const localization = getEffectiveLocalization(project.localization);
 
   const commitTables = (
     patch: Partial<typeof tables>,
     label?: string
   ) => {
     executeCommands([{ type: 'UPDATE_DATA_TABLES', patch }], label);
+  };
+
+  const commitLoc = (
+    patch: Partial<typeof localization>,
+    label?: string
+  ) => {
+    executeCommands([{ type: 'UPDATE_LOCALIZATION', patch }], label);
+  };
+
+  const addLocaleEntry = () => {
+    const key = `ui.key_${localization.entries.length + 1}`;
+    commitLoc(
+      {
+        entries: [
+          ...localization.entries,
+          { key, en: 'New Text', id: 'Teks Baru', jp: '新しいテキスト' },
+        ],
+      },
+      `Added localization key "${key}".`
+    );
   };
 
   const addItem = () => {
@@ -79,6 +105,7 @@ export function DataTablesDock() {
               ['items', 'Items', Sword, tables.items.length],
               ['quests', 'Quests', ScrollText, tables.quests.length],
               ['loot', 'Loot Tables', Dice5, tables.lootTables.length],
+              ['i18n', 'Localization (EN/ID/JP)', Languages, localization.entries.length],
             ] as const
           ).map(([id, label, Icon, count]) => (
             <button
@@ -98,26 +125,52 @@ export function DataTablesDock() {
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={
-            subTab === 'items'
-              ? addItem
-              : subTab === 'quests'
-                ? addQuest
-                : addLootTable
-          }
-          className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#e07a42] hover:bg-[#ffb692] text-[#1a0a00] font-semibold text-[10px] cursor-pointer"
-        >
-          <Plus className="w-3 h-3" />
-          <span>
-            {subTab === 'items'
-              ? 'New Item'
-              : subTab === 'quests'
-                ? 'New Quest'
-                : 'New Loot Table'}
-          </span>
-        </button>
+        <div className="flex items-center gap-2">
+          {subTab === 'i18n' && (
+            <div className="flex items-center gap-1 bg-[#0d0e13] border border-[#2f3035] rounded p-0.5 font-mono text-[10px]">
+              {LOCALE_ORDER.map((loc) => (
+                <button
+                  key={loc}
+                  type="button"
+                  onClick={() =>
+                    commitLoc({ activeLocale: loc as LocaleCode }, `Switched locale to ${loc.toUpperCase()}.`)
+                  }
+                  className={`px-1.5 py-0.5 rounded uppercase cursor-pointer ${
+                    localization.activeLocale === loc
+                      ? 'bg-[#5cd6ed] text-[#1a0a00] font-bold'
+                      : 'text-[#b4b3bc] hover:text-white'
+                  }`}
+                >
+                  {loc}
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={
+              subTab === 'items'
+                ? addItem
+                : subTab === 'quests'
+                  ? addQuest
+                  : subTab === 'loot'
+                    ? addLootTable
+                    : addLocaleEntry
+            }
+            className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#e07a42] hover:bg-[#ffb692] text-[#1a0a00] font-semibold text-[10px] cursor-pointer"
+          >
+            <Plus className="w-3 h-3" />
+            <span>
+              {subTab === 'items'
+                ? 'New Item'
+                : subTab === 'quests'
+                  ? 'New Quest'
+                  : subTab === 'loot'
+                    ? 'New Loot Table'
+                    : 'New Key'}
+            </span>
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-2 space-y-1.5 text-[11px]">
@@ -533,6 +586,81 @@ export function DataTablesDock() {
               </div>
             </div>
           ))}
+
+        {subTab === 'i18n' && (
+          <div className="space-y-1.5">
+            <div className="text-[10px] text-[#76767d] px-1">
+              Use <span className="font-mono text-[#5cd6ed]">@key</span> in HUD Banner, Labels, Cutscenes, or Dialogue nodes to auto-translate offline.
+            </div>
+            {localization.entries.map((entry, idx) => (
+              <div
+                key={idx}
+                className="grid grid-cols-12 gap-1.5 items-center bg-[#1a1b20] border border-[#2f3035] rounded px-2 py-1"
+              >
+                <input
+                  value={entry.key}
+                  onChange={(e) =>
+                    commitLoc({
+                      entries: localization.entries.map((x, i) =>
+                        i === idx ? { ...x, key: e.target.value } : x
+                      ),
+                    })
+                  }
+                  className="col-span-2 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-0.5 font-mono text-[10px] text-[#5cd6ed]"
+                />
+                <input
+                  value={entry.en}
+                  placeholder="English"
+                  onChange={(e) =>
+                    commitLoc({
+                      entries: localization.entries.map((x, i) =>
+                        i === idx ? { ...x, en: e.target.value } : x
+                      ),
+                    })
+                  }
+                  className="col-span-3 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-0.5 text-[11px]"
+                />
+                <input
+                  value={entry.id}
+                  placeholder="Indonesia"
+                  onChange={(e) =>
+                    commitLoc({
+                      entries: localization.entries.map((x, i) =>
+                        i === idx ? { ...x, id: e.target.value } : x
+                      ),
+                    })
+                  }
+                  className="col-span-3 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-0.5 text-[11px]"
+                />
+                <input
+                  value={entry.jp}
+                  placeholder="日本語"
+                  onChange={(e) =>
+                    commitLoc({
+                      entries: localization.entries.map((x, i) =>
+                        i === idx ? { ...x, jp: e.target.value } : x
+                      ),
+                    })
+                  }
+                  className="col-span-3 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-0.5 text-[11px]"
+                />
+                <div className="col-span-1 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitLoc({
+                        entries: localization.entries.filter((_, i) => i !== idx),
+                      })
+                    }
+                    className="p-0.5 rounded hover:bg-[#3d2022] text-[#76767d] hover:text-[#f87171] cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

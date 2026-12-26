@@ -9,6 +9,8 @@ export type ComponentType =
   | 'ParallaxLayer'
   | 'MovingPlatform'
   | 'PathFollower'
+  | 'PressurePlate'
+  | 'CutsceneSequencer'
   | 'Collider'
   | 'RigidBody'
   | 'CharacterController'
@@ -219,6 +221,50 @@ export interface RigidBodyComponent extends BaseComponent {
   mass: number;
   gravityScale: number;
   lockZ: boolean;
+  /** Phase 21: Allow player to push this crate/boulder in 2D/2.5D/3D puzzles */
+  pushable?: boolean;
+  pushFriction?: number;
+}
+
+export type PressurePlateAction =
+  | 'hideTarget'
+  | 'showTarget'
+  | 'toggleLight'
+  | 'addScore'
+  | 'playCutscene';
+
+export interface PressurePlateComponent extends BaseComponent {
+  type: 'PressurePlate';
+  targetEntityId: string;
+  action: PressurePlateAction;
+  actionValue?: string;
+  stayPressed: boolean;
+  pressed?: boolean;
+}
+
+export type CutsceneStepKind =
+  | 'camera_pan'
+  | 'dialogue'
+  | 'wait'
+  | 'shake'
+  | 'banner'
+  | 'sfx'
+  | 'fade';
+
+export interface CutsceneStep {
+  id: string;
+  kind: CutsceneStepKind;
+  durationSec: number;
+  value: string;
+}
+
+export interface CutsceneSequencerComponent extends BaseComponent {
+  type: 'CutsceneSequencer';
+  cutsceneName: string;
+  playOnStart: boolean;
+  lockPlayerInput: boolean;
+  letterboxBars: boolean;
+  steps: CutsceneStep[];
 }
 
 export type CharacterControllerMode = 'platformer' | 'topdown' | 'thirdperson3d';
@@ -549,6 +595,8 @@ export type EntityComponent =
   | ParallaxLayerComponent
   | MovingPlatformComponent
   | PathFollowerComponent
+  | PressurePlateComponent
+  | CutsceneSequencerComponent
   | ColliderComponent
   | RigidBodyComponent
   | CharacterControllerComponent

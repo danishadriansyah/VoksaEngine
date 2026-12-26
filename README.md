@@ -1,4 +1,4 @@
-# Voksa Engine `v1.6.0` (Phase 20)
+# Voksa Engine `v1.7.0` (Phase 21)
 
 A desktop-class, Unity & Godot-inspired **2D, 2.5D (HD-2D), and 3D Web Game Engine** built with React 19, TypeScript, Vite 6, Tailwind CSS v4, Zustand, and a zero-React Three.js runtime.
 
@@ -23,11 +23,11 @@ Open `http://localhost:5174` (runs alongside **Voksa Pixel** on port `5173`).
 | `npm run dev` | Start Vite local development server (`:5174`) |
 | `npm run build` | Strict TypeScript check (`tsc --noEmit`) + production bundle (`dist/`) |
 | `npm run preview` | Preview the production build locally |
-| `npm test` | Run Vitest unit test suite (20 files, 94 tests) |
+| `npm test` | Run Vitest unit test suite (21 files, 99 tests) |
 
 ---
 
-## Release & Phase History (`v0.1.0` → `v1.6.0`)
+## Release & Phase History (`v0.1.0` → `v1.7.0`)
 
 | Version | Phase | Highlights |
 | :--- | :--- | :--- |
@@ -50,10 +50,10 @@ Open `http://localhost:5174` (runs alongside **Voksa Pixel** on port `5173`).
 | `v1.3.0` | **Phase 17** | **Android Capacitor `.apk` Export Kit & Godot-style `InputMap`:** 3-platform Export Center (**Web PWA** / **PC Desktop** / **Android `.apk`**) packaging 100% offline `www/` + Capacitor 7 + orientation/version script + `build-android.bat` + GitHub Actions CI auto-build `.apk` (zero Android Studio needed locally), plus Undo-safe rebindable **`InputMap`** actions across Editor Play Mode, Scripts, and Export |
 | `v1.4.0` | **Phase 18** | **3D `.glb` Skeletal Animation, Interactive Animated Tiles & Day-Night Cycle:** `THREE.AnimationMixer` + `SkeletonUtils.clone` with smooth clip crossfading for `.glb`/`.gltf` models, 5 new built-in interactive tiles (**Molten Lava**, **Crystal Water**, **Iron Ladder**, **Bounce Pad**, **Glacier Ice**) with UV animation & dedicated physics, plus dynamic **Day-Night Cycle** (dawn/day/dusk/night sky, ambient, fog & sun arc) with full standalone export parity |
 | `v1.5.0` | **Phase 19** | **Offline RPG Data Tables, Multi-Select + Profiler & Manual Normal Paint Layer:** Unity `ScriptableObject`/Godot `Resource` **Data Tables** tab (*Items*, *Quests*, *Loot Tables* + `ctx.data` runtime & export API), Hierarchy **Multi-Select** (`Ctrl/Shift+Click` + atomic bulk Visibility/Delete), clickable live **Performance Profiler Overlay** (FPS sparkline, Draw Calls, Triangles, Frame ms), plus **Manual Normal Map Paint Layer + 9 Directional Brush Swatches** in **Voksa Pixel** |
-| **`v1.6.0`** | **Phase 20** | **Node-Based Visual Scripting (Blueprint) & Waypoint `Path2D`/`Path3D`:** Interactive drag-node + Cubic Bézier drag-wire **Blueprint** canvas (Triggers, `True`/`False` Conditions, chained Actions with cycle guard), **`PathFollower`** Catmull-Rom / Linear spline routes with cyan viewport gizmos & `loop`/`pingpong`/`once` modes, plus 100% standalone export parity |
+| `v1.6.0` | **Phase 20** | **Node-Based Visual Scripting (Blueprint) & Waypoint `Path2D`/`Path3D`:** Interactive drag-node + Cubic Bézier drag-wire **Blueprint** canvas (Triggers, `True`/`False` Conditions, chained Actions with cycle guard), **`PathFollower`** Catmull-Rom / Linear spline routes with cyan viewport gizmos & `loop`/`pingpong`/`once` modes, plus 100% standalone export parity |
+| **`v1.7.0`** | **Phase 21** | **Pushable Puzzle Crates, Pressure Plates, Cutscene Sequencer & Offline Localization (`EN`/`ID`/`JP`):** Zelda/Sokoban-style pushable `RigidBody` crates & **`PressurePlate`** gate/light/cutscene switches, **`CutsceneSequencer`** director cues (`camera_pan`, `dialogue`, `banner`, `shake`, `sfx`, `fade`, `wait` + cinematic letterbox bars), and offline **`@key` Localization Tables** across HUD, Dialogue, Scripts & Export |
 
-### Planned Offline-First Unity & Godot Roadmap (`v1.7.0+`)
-- **`v1.7.0` (Phase 21):** **Pushable Physics Crates, Pressure Plates & Springs**, **Cutscene Sequencer** (camera rail + dialogue + fade cues), & **Offline Localization Tables** (`EN`/`ID`/`JP` string switcher).
+### Planned Offline-First Unity & Godot Roadmap (`v1.8.0+`)
 - **`v1.8.0` (Phase 22):** **Procedural Dungeon / Room Generator (BSP)** directly onto Tilemap, **Dynamic Minimap HUD**, & **Input Replay / Ghost Recorder**.
 
 ---

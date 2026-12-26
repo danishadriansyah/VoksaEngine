@@ -210,6 +210,8 @@ export function generateStandaloneIndexHtml(
 <body>
   <div id="stage"></div>
   <div id="vignette"></div>
+  <div id="lb-top" style="position:fixed;top:0;left:0;right:0;height:0;background:#000;z-index:25;pointer-events:none;transition:height 0.3s ease;"></div>
+  <div id="lb-bot" style="position:fixed;bottom:0;left:0;right:0;height:0;background:#000;z-index:25;pointer-events:none;transition:height 0.3s ease;"></div>
   <div id="scene-fade" style="position:fixed;inset:0;background:#0d0e13;opacity:0;pointer-events:none;z-index:45;transition:opacity 0.22s ease;"></div>
   <div id="gameover">
     <div id="gameover-card">
@@ -241,6 +243,7 @@ export function generateStandaloneIndexHtml(
     </div>
     <div id="hotbar"></div>
     <div id="top-controls">
+      <button id="btn-lang" class="btn" style="display:none;" type="button">EN</button>
       <button id="btn-mute" class="btn" type="button">SFX: ON</button>
       ${showRestart ? '<button id="btn-restart" class="btn" type="button">Restart</button>' : ''}
     </div>
@@ -462,7 +465,27 @@ function bootGame(sourceProject) {
   let gameStatus = hud.showTitleScreen ? 'title' : 'playing';
   let mainCamObj = null;
   let hitstopMs = 0, timeScale = 1, shakeAmp = 0, shakeDur = 0, shakeRem = 0, shakePhase = 0;
-  let lastShakeOff = [0, 0], camLookX = 0;
+  let lastShakeOff = [0, 0], camLookX = 0, activeCutscene = null;
+  const tr = (raw) => {
+    if (!raw || !String(raw).startsWith('@')) return raw || '';
+    const key = String(raw).slice(1).trim(), loc = project.localization;
+    const entry = loc?.entries?.find((e) => e.key === key);
+    if (!entry) return raw;
+    return (entry[loc.activeLocale || 'en'] || entry.en || raw);
+  };
+  const startCutscene = (qRaw) => {
+    const q = String(qRaw || '').trim().toLowerCase();
+    for (const e of Object.values(sceneData.entities)) {
+      const cs = e.components.find((c) => c.type === 'CutsceneSequencer' && c.enabled && c.steps?.length);
+      if (cs && (!q || e.id === qRaw || e.name.toLowerCase() === q || (cs.cutsceneName || '').toLowerCase() === q)) {
+        activeCutscene = { ent: e, cs, idx: 0, el: 0, init: false, panStart: null };
+        const lbT = document.getElementById('lb-top'), lbB = document.getElementById('lb-bot');
+        if (cs.letterboxBars && lbT && lbB) { lbT.style.height = '44px'; lbB.style.height = '44px'; }
+        return true;
+      }
+    }
+    return false;
+  };
 
   const triggerShake = (intensity = 0.3, durationMs = 220) => {
     const ni = Math.max(0.02, Math.min(3, intensity)), nd = Math.max(40, Math.min(3000, durationMs));
@@ -736,14 +759,14 @@ function bootGame(sourceProject) {
     hpPanel.style.left = hpPos.x + '%'; hpPanel.style.top = hpPos.y + '%';
     scorePanel.style.display = hud.enabled && hud.showScore ? 'block' : 'none';
     scorePanel.style.left = scorePos.x + '%'; scorePanel.style.top = scorePos.y + '%';
-    document.getElementById('hp-label').textContent = hud.hpLabel || 'HP';
+    document.getElementById('hp-label').textContent = tr(hud.hpLabel || 'HP');
     document.getElementById('hp-nums').textContent = Math.round(hud.hpCurrent) + ' / ' + Math.round(hud.hpMax);
     document.getElementById('hp-fill').style.width = Math.max(0, Math.min(100, (hud.hpCurrent / Math.max(1, hud.hpMax)) * 100)) + '%';
     document.getElementById('hp-fill').style.backgroundColor = hud.hpColor || '#4ade80';
-    document.getElementById('score-label').textContent = hud.scoreLabel || 'SCORE';
+    document.getElementById('score-label').textContent = tr(hud.scoreLabel || 'SCORE');
     document.getElementById('score-val').textContent = String(hud.scoreValue || 0);
     const b = document.getElementById('banner');
-    b.style.display = hud.bannerText ? 'block' : 'none'; b.textContent = hud.bannerText || '';
+    b.style.display = hud.bannerText ? 'block' : 'none'; b.textContent = tr(hud.bannerText || '');
     b.style.left = bannerPos.x + '%'; b.style.top = bannerPos.y + '%';
     const customBox = document.getElementById('custom-hud');
     if (customBox) {
@@ -809,12 +832,12 @@ function bootGame(sourceProject) {
     }
     if (!activeDialogue) { dEl.style.display = 'none'; return; }
     dEl.style.display = 'block';
-    document.getElementById('dlg-speaker').textContent = activeDialogue.node.speaker;
-    document.getElementById('dlg-text').textContent = activeDialogue.node.text;
+    document.getElementById('dlg-speaker').textContent = tr(activeDialogue.node.speaker);
+    document.getElementById('dlg-text').textContent = tr(activeDialogue.node.text);
     const chBox = document.getElementById('dlg-choices'); chBox.innerHTML = '';
     if (activeDialogue.node.choices && activeDialogue.node.choices.length > 0) {
       for (const ch of activeDialogue.node.choices) {
-        const btn = document.createElement('button'); btn.className = 'btn'; btn.textContent = ch.label;
+        const btn = document.createElement('button'); btn.className = 'btn'; btn.textContent = tr(ch.label);
         btn.onclick = () => advanceDialogue(ch.id);
         chBox.appendChild(btn);
       }
@@ -1106,6 +1129,9 @@ function bootGame(sourceProject) {
     shakeCamera: (i = 0.3, d = 220) => triggerShake(i, d),
     hitstop: (ms = 50) => triggerHitstop(ms),
     setTimeScale: (sc) => { timeScale = Math.max(0.05, Math.min(4, Number(sc) || 1)); },
+    playCutscene: (q) => startCutscene(q),
+    t: (s) => tr(s),
+    setLocale: (l) => { if (project.localization) { project.localization.activeLocale = l; renderHud(); } },
     data: {
       getItem: (q) => (project.dataTables?.items || []).find((i) => i.id === q || i.name.toLowerCase() === String(q).toLowerCase()),
       getQuest: (q) => (project.dataTables?.quests || []).find((x) => x.id === q || x.title.toLowerCase() === String(q).toLowerCase()),
@@ -1193,6 +1219,16 @@ function bootGame(sourceProject) {
     prevPadKeys.clear(); for (const k of cur) prevPadKeys.add(k);
   };
 
+  const btnLang = document.getElementById('btn-lang');
+  if (btnLang && project.localization?.entries?.length) {
+    btnLang.style.display = 'inline-block';
+    btnLang.textContent = (project.localization.activeLocale || 'en').toUpperCase();
+    btnLang.onclick = () => {
+      const ord = ['en', 'id', 'jp'];
+      const nxt = ord[(ord.indexOf(project.localization.activeLocale || 'en') + 1) % ord.length];
+      project.localization.activeLocale = nxt; btnLang.textContent = nxt.toUpperCase(); renderHud();
+    };
+  }
   const btnMute = document.getElementById('btn-mute');
   btnMute.onclick = () => { audio.settings.muted = !audio.settings.muted; btnMute.textContent = audio.settings.muted ? 'SFX: OFF' : 'SFX: ON'; };
   const applyDmg = (tgt, amount, kbX = 0) => {
@@ -1321,6 +1357,7 @@ function bootGame(sourceProject) {
         if (!ent.visible) continue;
         const ctrl = ent.components.find((c) => c.type === 'CharacterController' && c.enabled);
         if (ctrl) {
+          if (activeCutscene?.cs?.lockPlayerInput) continue;
           const sim = getSim(ent.id);
           const carry = sim.groundId ? platDeltas.get(sim.groundId) : null;
           if (carry) { ent.transform.position[0] += carry[0]; ent.transform.position[1] += carry[1]; ent.transform.position[2] += carry[2]; }
@@ -1352,6 +1389,17 @@ function bootGame(sourceProject) {
 
           const { solids: rawSolids } = collectColliders(ent.id);
           const solids = rawSolids.filter((s) => !sceneData.entities[s.id]?.components.some((c) => c.type === 'EnemyAI' && c.enabled));
+          if (mx !== 0 || (ctrl.mode !== 'platformer' && mz !== 0)) {
+            const pDx = mx ? Math.sign(mx) * ctrl.moveSpeed * 0.65 * simDt : 0;
+            const pDz = ctrl.mode !== 'platformer' && mz ? Math.sign(mz) * ctrl.moveSpeed * 0.65 * simDt : 0;
+            const cb = charBox(ent);
+            const pb = { minX: cb.minX + Math.min(0, pDx) - (mx < 0 ? 0.08 : 0), maxX: cb.maxX + Math.max(0, pDx) + (mx > 0 ? 0.08 : 0), minY: cb.minY, maxY: cb.maxY, minZ: cb.minZ + Math.min(0, pDz) - (mz < 0 ? 0.08 : 0), maxZ: cb.maxZ + Math.max(0, pDz) + (mz > 0 ? 0.08 : 0) };
+            for (const s of solids) {
+              const cr = sceneData.entities[s.id];
+              const crRb = cr?.components.find((c) => c.type === 'RigidBody' && c.enabled && c.pushable);
+              if (crRb && overlaps(pb, s)) { cr.transform.position[0] += pDx; if (!crRb.lockZ) cr.transform.position[2] += pDz; }
+            }
+          }
           const pos = [...ent.transform.position];
           const b0 = charBox(ent, pos);
           const ox0 = b0.minX - pos[0], ox1 = b0.maxX - pos[0], oy0 = b0.minY - pos[1], oy1 = b0.maxY - pos[1], oz0 = b0.minZ - pos[2], oz1 = b0.maxZ - pos[2];
@@ -1457,6 +1505,47 @@ function bootGame(sourceProject) {
           pos[1] += sim.vel[1] * simDt; for (const s of fSolids) if (overlaps(mk(pos), s)) { if (sim.vel[1] < 0) { pos[1] = s.maxY - oy0; sim.vel[1] = 0; } else { pos[1] = s.minY - oy1; sim.vel[1] = 0; } }
           ent.transform.position = pos;
           if (pl && ai.contactDamage > 0 && overlaps(charBox(ent), charBox(pl))) applyDmg(pl, ai.contactDamage, pl.transform.position[0] >= ent.transform.position[0] ? 1 : -1);
+        }
+      }
+
+      // Pressure Plates & Cutscene Sequencer
+      for (const pEnt of Object.values(sceneData.entities)) {
+        if (!pEnt.visible) continue;
+        const pp = pEnt.components.find((c) => c.type === 'PressurePlate' && c.enabled);
+        if (!pp) continue;
+        const [px, py, pz] = pEnt.transform.position;
+        const pBox = { minX: px - 0.65, maxX: px + 0.65, minY: py - 0.35, maxY: py + 0.65, minZ: pz - 0.65, maxZ: pz + 0.65 };
+        const downNow = Object.values(sceneData.entities).some((a) => a.visible && a.id !== pEnt.id && a.components.some((c) => c.enabled && (c.type === 'CharacterController' || (c.type === 'RigidBody' && c.pushable))) && overlaps(charBox(a), pBox));
+        const tgt = sceneData.entities[pp.targetEntityId];
+        if (downNow && !pp.pressed) {
+          pp.pressed = true; audio.playSfx('checkpoint'); spawnBurst(pEnt.id, 12);
+          if (pp.action === 'hideTarget' && tgt) tgt.visible = false;
+          else if (pp.action === 'showTarget' && tgt) tgt.visible = true;
+          else if (pp.action === 'addScore') { hud.scoreValue += Number(pp.actionValue) || 50; renderHud(); }
+          else if (pp.action === 'playCutscene') startCutscene(pp.actionValue || pp.targetEntityId);
+        } else if (!downNow && pp.pressed && !pp.stayPressed) {
+          pp.pressed = false;
+          if (pp.action === 'hideTarget' && tgt) tgt.visible = true;
+          else if (pp.action === 'showTarget' && tgt) tgt.visible = false;
+        }
+      }
+      if (activeCutscene) {
+        const st = activeCutscene.cs.steps[activeCutscene.idx];
+        if (!st) { activeCutscene = null; const tEl = document.getElementById('lb-top'), bEl = document.getElementById('lb-bot'); if (tEl && bEl) { tEl.style.height = '0'; bEl.style.height = '0'; } }
+        else {
+          if (!activeCutscene.init) {
+            activeCutscene.init = true; activeCutscene.el = 0;
+            if (st.kind === 'banner') { hud.bannerText = st.value; renderHud(); }
+            else if (st.kind === 'shake') { const [iR, dR] = (st.value || '0.3,240').split(','); triggerShake(Number(iR) || 0.3, Number(dR) || 240); }
+            else if (st.kind === 'sfx') audio.playSfx(st.value || 'checkpoint');
+            else if (st.kind === 'dialogue') startDialogue(st.value);
+          }
+          activeCutscene.el += simDt;
+          if (st.kind !== 'dialogue' && activeCutscene.el >= Math.max(0.05, st.durationSec || 0.5)) {
+            activeCutscene.idx += 1; activeCutscene.init = false;
+          } else if (st.kind === 'dialogue' && !activeDialogue) {
+            activeCutscene.idx += 1; activeCutscene.init = false;
+          }
         }
       }
 

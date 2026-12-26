@@ -150,6 +150,9 @@ export type EntityPreset =
   | 'projectile'
   | 'movingPlatform'
   | 'pathRoute'
+  | 'pushCrate'
+  | 'pressurePlate'
+  | 'cutscene'
   | 'parallax'
   | 'slope'
   | 'trigger';
@@ -339,6 +342,20 @@ export interface ProjectDataTables {
   lootTables: DataLootTableRecord[];
 }
 
+export type LocaleCode = 'en' | 'id' | 'jp';
+
+export interface LocalizationEntry {
+  key: string;
+  en: string;
+  id: string;
+  jp: string;
+}
+
+export interface LocalizationConfig {
+  activeLocale: LocaleCode;
+  entries: LocalizationEntry[];
+}
+
 export interface VoksaProject {
   version: 1;
   id: string;
@@ -350,4 +367,6 @@ export interface VoksaProject {
   hud?: HudConfig;
   /** Phase 19: Unity ScriptableObject / Godot Resource offline RPG Data Tables */
   dataTables?: ProjectDataTables;
+  /** Phase 21: Offline multi-language localization table (EN / ID / JP) */
+  localization?: LocalizationConfig;
 }

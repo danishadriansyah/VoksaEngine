@@ -1,5 +1,6 @@
 import { createDefaultDataTables } from './dataTables';
 import { createDefaultDayNightCycle } from './dayNightCycle';
+import { createDefaultLocalization } from './localization';
 import type {
   ComponentType,
   EntityComponent,
@@ -307,6 +308,49 @@ export function createDefaultComponent(
         mass: 1,
         gravityScale: 1,
         lockZ: true,
+        pushable: false,
+        pushFriction: 8,
+        ...overrides,
+      } as EntityComponent;
+    case 'PressurePlate':
+      return {
+        ...base,
+        type: 'PressurePlate',
+        targetEntityId: '',
+        action: 'hideTarget',
+        actionValue: '',
+        stayPressed: false,
+        pressed: false,
+        ...overrides,
+      } as EntityComponent;
+    case 'CutsceneSequencer':
+      return {
+        ...base,
+        type: 'CutsceneSequencer',
+        cutsceneName: 'Intro Cutscene',
+        playOnStart: false,
+        lockPlayerInput: true,
+        letterboxBars: true,
+        steps: [
+          {
+            id: generateId('cs'),
+            kind: 'banner',
+            durationSec: 1.5,
+            value: '@banner.welcome',
+          },
+          {
+            id: generateId('cs'),
+            kind: 'shake',
+            durationSec: 0.3,
+            value: '0.28,250',
+          },
+          {
+            id: generateId('cs'),
+            kind: 'sfx',
+            durationSec: 0.1,
+            value: 'checkpoint',
+          },
+        ],
         ...overrides,
       } as EntityComponent;
     case 'CharacterController':
@@ -792,6 +836,49 @@ export function createComponentsForPreset(
         }),
         createDefaultComponent('PathFollower'),
       ];
+    case 'pushCrate':
+      return [
+        createDefaultComponent('MeshRenderer', {
+          source: 'primitive',
+          primitive: 'box',
+          color: '#8f5d38',
+          roughness: 0.82,
+          metalness: 0.08,
+        }),
+        createDefaultComponent('Collider', {
+          shape: 'box',
+          size: [1, 1, 1],
+          offset: [0, 0.5, 0],
+          isTrigger: false,
+        }),
+        createDefaultComponent('RigidBody', {
+          bodyType: 'dynamic',
+          mass: 2,
+          gravityScale: 1,
+          lockZ: true,
+          pushable: true,
+          pushFriction: 8,
+        }),
+      ];
+    case 'pressurePlate':
+      return [
+        createDefaultComponent('MeshRenderer', {
+          source: 'primitive',
+          primitive: 'box',
+          color: '#e07a42',
+          roughness: 0.45,
+          metalness: 0.35,
+        }),
+        createDefaultComponent('Collider', {
+          shape: 'box',
+          size: [1.1, 0.35, 1.1],
+          offset: [0, 0.15, 0],
+          isTrigger: true,
+        }),
+        createDefaultComponent('PressurePlate'),
+      ];
+    case 'cutscene':
+      return [createDefaultComponent('CutsceneSequencer')];
     case 'parallax':
       return [
         createDefaultComponent('ParallaxLayer', {
@@ -1412,6 +1499,16 @@ export function executeSceneCommands(
           items: cmd.patch.items ?? baseTables.items,
           quests: cmd.patch.quests ?? baseTables.quests,
           lootTables: cmd.patch.lootTables ?? baseTables.lootTables,
+        };
+        changed = true;
+        break;
+      }
+
+      case 'UPDATE_LOCALIZATION': {
+        const baseLoc = next.localization ?? createDefaultLocalization();
+        next.localization = {
+          activeLocale: cmd.patch.activeLocale ?? baseLoc.activeLocale,
+          entries: cmd.patch.entries ?? baseLoc.entries,
         };
         changed = true;
         break;

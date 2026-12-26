@@ -229,6 +229,18 @@ export function HudCanvasOverlay({
         }`}
       />
 
+      {/* Phase 21: Cinematic Cutscene Letterbox Bars */}
+      <div
+        className={`absolute top-0 inset-x-0 bg-black transition-all duration-300 pointer-events-none z-25 ${
+          playActive && runtimeUi?.cutsceneLetterbox ? 'h-12' : 'h-0'
+        }`}
+      />
+      <div
+        className={`absolute bottom-0 inset-x-0 bg-black transition-all duration-300 pointer-events-none z-25 ${
+          playActive && runtimeUi?.cutsceneLetterbox ? 'h-12' : 'h-0'
+        }`}
+      />
+
       {/* Positioned HUD Widgets */}
       {showHud && (
         <>

@@ -84,6 +84,8 @@ const ADDABLE_COMPONENTS: Array<{
   { type: 'ParallaxLayer', label: 'Parallax Background Layer', phase: 'P8' },
   { type: 'MovingPlatform', label: 'Moving Platform (Waypoints + Carry)', phase: 'P8' },
   { type: 'PathFollower', label: 'Path2D / Path3D Follower (Spline Route)', phase: 'P20' },
+  { type: 'PressurePlate', label: 'Pressure Plate (Puzzle Switch)', phase: 'P21' },
+  { type: 'CutsceneSequencer', label: 'Cutscene Sequencer (Camera/Dialog/Fade)', phase: 'P21' },
   { type: 'CharacterController', label: 'Character Controller (WASD/Jump/Atk)', phase: 'P2' },
   { type: 'Health', label: 'Health & Combat Damage / HP', phase: 'P5' },
   { type: 'EnemyAI', label: 'Enemy AI (Patrol / Chase)', phase: 'P5' },
@@ -268,6 +270,10 @@ function componentIcon(type: ComponentType) {
       return <Zap className="w-3.5 h-3.5 text-[#e07a42]" />;
     case 'PathFollower':
       return <Workflow className="w-3.5 h-3.5 text-[#5cd6ed]" />;
+    case 'PressurePlate':
+      return <Target className="w-3.5 h-3.5 text-[#ffb692]" />;
+    case 'CutsceneSequencer':
+      return <Camera className="w-3.5 h-3.5 text-[#e07a42]" />;
     case 'Collider':
     case 'RigidBody':
       return <Target className="w-3.5 h-3.5 text-[#4ade80]" />;
@@ -3964,8 +3970,251 @@ export function InspectorPanel() {
               />
               <span>Lock Z-Axis (2D / 2.5D)</span>
             </label>
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#2f3035]">
+              <label className="flex items-center gap-1.5 text-[11px] text-[#e3e2e8] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(comp.pushable)}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { pushable: e.target.checked })
+                  }
+                  className="accent-[#5cd6ed]"
+                />
+                <span>Pushable Puzzle Crate</span>
+              </label>
+              {comp.pushable && (
+                <label className="flex items-center gap-1 text-[10px] text-[#76767d]">
+                  <span>Fric</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={25}
+                    value={comp.pushFriction ?? 8}
+                    onChange={(e) =>
+                      patchComponent(comp.id, {
+                        pushFriction: Math.max(1, parseFloat(e.target.value) || 8),
+                      })
+                    }
+                    className="w-12 h-5 bg-[#0d0e13] border border-[#2f3035] rounded px-1 font-mono text-[#e3e2e8]"
+                  />
+                </label>
+              )}
+            </div>
           </div>
         );
+
+      case 'PressurePlate': {
+        const otherEntities = Object.values(scene.entities).filter(
+          (e) => e.id !== entity.id
+        );
+        return (
+          <div className="space-y-2 text-[11px]">
+            <label className="block space-y-0.5">
+              <span className="text-[10px] text-[#76767d]">Target Entity (Gate / Light / Cutscene)</span>
+              <select
+                value={comp.targetEntityId}
+                onChange={(e) =>
+                  patchComponent(comp.id, { targetEntityId: e.target.value })
+                }
+                className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-2 py-1 text-xs"
+              >
+                <option value="">(Select Target)</option>
+                {otherEntities.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Action</span>
+                <select
+                  value={comp.action}
+                  onChange={(e) => patchComponent(comp.id, { action: e.target.value })}
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-1 text-xs"
+                >
+                  <option value="hideTarget">Open / Hide Target</option>
+                  <option value="showTarget">Reveal / Show Target</option>
+                  <option value="toggleLight">Toggle Target Light</option>
+                  <option value="addScore">Add Score</option>
+                  <option value="playCutscene">Play Cutscene</option>
+                </select>
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Value (Optional)</span>
+                <input
+                  value={comp.actionValue ?? ''}
+                  placeholder="50 or Cutscene Name"
+                  onChange={(e) =>
+                    patchComponent(comp.id, { actionValue: e.target.value })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-[11px]"
+                />
+              </label>
+            </div>
+            <label className="flex items-center gap-1.5 text-[11px] text-[#b4b3bc] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={comp.stayPressed}
+                onChange={(e) =>
+                  patchComponent(comp.id, { stayPressed: e.target.checked })
+                }
+                className="accent-[#e07a42]"
+              />
+              <span>Latch (Stay Pressed After Leaving)</span>
+            </label>
+          </div>
+        );
+      }
+
+      case 'CutsceneSequencer': {
+        const steps = comp.steps ?? [];
+        return (
+          <div className="space-y-2 text-[11px]">
+            <label className="block space-y-0.5">
+              <span className="text-[10px] text-[#76767d]">Cutscene Name</span>
+              <input
+                value={comp.cutsceneName}
+                onChange={(e) =>
+                  patchComponent(comp.id, { cutsceneName: e.target.value })
+                }
+                className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-2 text-xs"
+              />
+            </label>
+            <div className="flex flex-wrap gap-3 text-[10px] text-[#b4b3bc]">
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={comp.playOnStart}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { playOnStart: e.target.checked })
+                  }
+                  className="accent-[#e07a42]"
+                />
+                <span>Play on Start</span>
+              </label>
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={comp.lockPlayerInput}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { lockPlayerInput: e.target.checked })
+                  }
+                  className="accent-[#e07a42]"
+                />
+                <span>Lock Input</span>
+              </label>
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={comp.letterboxBars}
+                  onChange={(e) =>
+                    patchComponent(comp.id, { letterboxBars: e.target.checked })
+                  }
+                  className="accent-[#5cd6ed]"
+                />
+                <span>Letterbox</span>
+              </label>
+            </div>
+            <div className="border-t border-[#2f3035] pt-2 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-semibold uppercase text-[#5cd6ed]">
+                  Director Cues ({steps.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    patchComponent(comp.id, {
+                      steps: [
+                        ...steps,
+                        {
+                          id: generateId('cs'),
+                          kind: 'banner',
+                          durationSec: 1.5,
+                          value: '@banner.welcome',
+                        },
+                      ],
+                    })
+                  }
+                  className="px-1.5 py-0.5 rounded bg-[#292a2f] hover:bg-[#35373e] border border-[#2f3035] text-[10px] text-[#ffb692] cursor-pointer"
+                >
+                  + Cue
+                </button>
+              </div>
+              {steps.map((st, idx) => (
+                <div
+                  key={st.id}
+                  className="bg-[#0d0e13] border border-[#2f3035] rounded p-1.5 space-y-1"
+                >
+                  <div className="flex items-center gap-1">
+                    <span className="font-mono text-[9px] text-[#76767d]">#{idx + 1}</span>
+                    <select
+                      value={st.kind}
+                      onChange={(e) =>
+                        patchComponent(comp.id, {
+                          steps: steps.map((x) =>
+                            x.id === st.id ? { ...x, kind: e.target.value } : x
+                          ),
+                        })
+                      }
+                      className="flex-1 bg-[#1a1b20] border border-[#2f3035] rounded px-1 py-0.5 text-[10px]"
+                    >
+                      <option value="banner">Banner Text</option>
+                      <option value="camera_pan">Camera Pan (x,y,z)</option>
+                      <option value="dialogue">Start Dialogue</option>
+                      <option value="shake">Shake Camera</option>
+                      <option value="sfx">Play Retro SFX</option>
+                      <option value="fade">Fade Veil</option>
+                      <option value="wait">Wait</option>
+                    </select>
+                    <input
+                      type="number"
+                      min={0.1}
+                      step={0.2}
+                      value={st.durationSec}
+                      onChange={(e) =>
+                        patchComponent(comp.id, {
+                          steps: steps.map((x) =>
+                            x.id === st.id
+                              ? { ...x, durationSec: Math.max(0.05, parseFloat(e.target.value) || 0.5) }
+                              : x
+                          ),
+                        })
+                      }
+                      title="Duration (sec)"
+                      className="w-12 h-5 bg-[#1a1b20] border border-[#2f3035] rounded px-1 font-mono text-[10px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patchComponent(comp.id, {
+                          steps: steps.filter((x) => x.id !== st.id),
+                        })
+                      }
+                      className="text-[#76767d] hover:text-[#f87171] cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                  <input
+                    value={st.value}
+                    placeholder="Payload (text / x,y,z / dialogueId / sfx)"
+                    onChange={(e) =>
+                      patchComponent(comp.id, {
+                        steps: steps.map((x) =>
+                          x.id === st.id ? { ...x, value: e.target.value } : x
+                        ),
+                      })
+                    }
+                    className="w-full h-5 bg-[#1a1b20] border border-[#2f3035] rounded px-1.5 font-mono text-[10px] text-[#e3e2e8]"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      }
 
       case 'ParticleEmitter':
         return (
