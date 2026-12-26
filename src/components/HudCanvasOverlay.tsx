@@ -347,6 +347,55 @@ export function HudCanvasOverlay({
         </>
       )}
 
+      {/* Phase 22: Dynamic Minimap Radar Overlay */}
+      {showHud && hud.showMinimap && runtimeUi?.minimap && (
+        <div className="absolute top-14 right-3 z-20 rounded-md bg-[#0d0e13]/90 backdrop-blur border border-[#5cd6ed]/60 p-1.5 shadow-xl pointer-events-none">
+          <div className="flex items-center justify-between font-mono text-[8px] text-[#5cd6ed] mb-1 px-0.5">
+            <span>MINIMAP</span>
+            <span className="text-[#76767d]">
+              {Math.round(runtimeUi.minimap.centerX)},{Math.round(runtimeUi.minimap.centerY)}
+            </span>
+          </div>
+          <svg
+            width="116"
+            height="84"
+            viewBox="0 0 116 84"
+            className="bg-[#121318] rounded border border-[#2f3035]"
+          >
+            {runtimeUi.minimap.blips.map((b, idx) => {
+              const range = runtimeUi.minimap!.range || 16;
+              const sx = 58 + ((b.x - runtimeUi.minimap!.centerX) / range) * 52;
+              const sy = 42 - ((b.y - runtimeUi.minimap!.centerY) / range) * 38;
+              if (sx < 2 || sx > 114 || sy < 2 || sy > 82) return null;
+              if (b.kind === 'tile') {
+                return (
+                  <rect
+                    key={idx}
+                    x={sx - 1.5}
+                    y={sy - 1.5}
+                    width={3}
+                    height={3}
+                    fill="#383c4d"
+                  />
+                );
+              }
+              const fill =
+                b.kind === 'player'
+                  ? '#5cd6ed'
+                  : b.kind === 'enemy'
+                    ? '#f87171'
+                    : b.kind === 'portal'
+                      ? '#e07a42'
+                      : b.kind === 'npc'
+                        ? '#4ade80'
+                        : '#fbbf24';
+              const r = b.kind === 'player' ? 3 : 2.3;
+              return <circle key={idx} cx={sx} cy={sy} r={r} fill={fill} />;
+            })}
+          </svg>
+        </div>
+      )}
+
       {/* Play Mode Quick Save / Load / Pause Pills & Status Toast */}
       {playActive && (
         <div className="absolute bottom-10 right-3 z-20 flex flex-col items-end gap-1.5">

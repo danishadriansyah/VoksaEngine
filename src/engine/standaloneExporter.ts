@@ -228,6 +228,7 @@ export function generateStandaloneIndexHtml(
     <div id="banner" class="hud-pos" style="left:50%;top:2.5%;"></div>
     <div id="score-panel" class="panel hud-pos" style="left:78%;top:2.5%;"><span id="score-label" style="font:600 11px ui-monospace,monospace;color:#76767d;margin-right:6px;">SCORE</span><span id="score-val" class="score-val">0</span></div>
     <div id="custom-hud"></div>
+    <canvas id="minimap" width="120" height="86" style="display:none;position:absolute;top:52px;right:12px;border-radius:6px;background:rgba(13,14,19,0.9);border:1px solid rgba(92,214,237,0.6);z-index:22;pointer-events:none;"></canvas>
     <div id="touch-pad">
       <div class="touch-grid">
         <div></div><button class="tbtn" data-key="KeyW" type="button">▲</button><div></div>
@@ -1809,6 +1810,26 @@ function bootGame(sourceProject) {
       ambientLightObj.color.copy(dnS.amb); ambientLightObj.intensity = dnS.ambI;
       for (const rc of records.values()) for (const l of rc.lights) if (l.light.isDirectionalLight) { l.light.color.copy(dnS.sun); l.light.intensity = dnS.sunI; l.light.position.set(Math.cos(dnS.elev) * 14, Math.max(1.8, Math.sin(dnS.elev) * 14), 6); }
     }
+
+    const mmCanvas = document.getElementById('minimap');
+    if (mmCanvas && hud.enabled && hud.showMinimap) {
+      mmCanvas.style.display = 'block';
+      const ctx = mmCanvas.getContext('2d');
+      ctx.clearRect(0, 0, 120, 86);
+      const pl = Object.values(sceneData.entities).find((e) => e.visible && e.components.some((c) => c.type === 'CharacterController'));
+      const useXZ = sceneData.cameraMode === '3D';
+      const cx = pl ? pl.transform.position[0] : 0, cy = pl ? (useXZ ? -pl.transform.position[2] : pl.transform.position[1]) : 0, rng = 16;
+      for (const e of Object.values(sceneData.entities)) {
+        if (!e.visible) continue;
+        const ex = e.transform.position[0], ey = useXZ ? -e.transform.position[2] : e.transform.position[1];
+        const sx = 60 + ((ex - cx) / rng) * 54, sy = 43 - ((ey - cy) / rng) * 38;
+        if (sx >= 2 && sx <= 118 && sy >= 2 && sy <= 84) {
+          if (e.components.some((c) => c.type === 'CharacterController')) { ctx.fillStyle = '#5cd6ed'; ctx.fillRect(sx - 2, sy - 2, 5, 5); }
+          else if (e.components.some((c) => c.type === 'EnemyAI')) { ctx.fillStyle = '#f87171'; ctx.fillRect(sx - 2, sy - 2, 4, 4); }
+          else if (e.components.some((c) => c.type === 'PortalTrigger')) { ctx.fillStyle = '#e07a42'; ctx.fillRect(sx - 2, sy - 2, 4, 4); }
+        }
+      }
+    } else if (mmCanvas) { mmCanvas.style.display = 'none'; }
 
     renderer.render(threeScene, renderCam);
   }

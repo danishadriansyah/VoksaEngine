@@ -261,6 +261,8 @@ export interface HudConfig {
   showHotbar?: boolean;
   hotbarSlots?: InventorySlot[];
   activeHotbarIndex?: number;
+  /** Phase 22: Dynamic 2D/2.5D/3D Minimap Radar HUD */
+  showMinimap?: boolean;
 }
 
 export interface AudioMixerSettings {

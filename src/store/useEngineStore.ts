@@ -55,6 +55,7 @@ interface EngineStoreState {
   debugColliders: boolean;
   showTouchControls: boolean;
   profilerOpen: boolean;
+  replayStatus: { mode: 'idle' | 'recording' | 'playing'; frames: number };
   copiedComponent: EntityComponent | null;
   stepSignal: number;
   focusSignal: number;
@@ -84,6 +85,7 @@ interface EngineStoreState {
   toggleDebugColliders: () => void;
   toggleTouchControls: () => void;
   toggleProfiler: () => void;
+  setReplayStatus: (status: { mode: 'idle' | 'recording' | 'playing'; frames: number }) => void;
   setCopiedComponent: (comp: EntityComponent | null) => void;
   toggleAiDrawer: () => void;
   setStats: (stats: { fps: number; entities: number; drawCalls: number; triangles?: number; frameMs?: number }) => void;
@@ -127,6 +129,7 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
   debugColliders: false,
   showTouchControls: false,
   profilerOpen: false,
+  replayStatus: { mode: 'idle', frames: 0 },
   copiedComponent: null,
   stepSignal: 0,
   focusSignal: 0,
@@ -330,6 +333,8 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
     set((s) => ({ showTouchControls: !s.showTouchControls })),
 
   toggleProfiler: () => set((s) => ({ profilerOpen: !s.profilerOpen })),
+
+  setReplayStatus: (replayStatus) => set({ replayStatus }),
 
   setCopiedComponent: (comp) =>
     set({

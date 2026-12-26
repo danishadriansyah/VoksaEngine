@@ -119,6 +119,19 @@ export interface ActiveDialogueState {
   node: DialogueNode;
 }
 
+export interface MinimapBlip {
+  x: number;
+  y: number;
+  kind: 'player' | 'enemy' | 'portal' | 'npc' | 'crate' | 'tile';
+}
+
+export interface MinimapSnapshot {
+  centerX: number;
+  centerY: number;
+  range: number;
+  blips: MinimapBlip[];
+}
+
 export interface RuntimeUiSnapshot {
   hud: HudConfig;
   activeDialogue: ActiveDialogueState | null;
@@ -127,6 +140,7 @@ export interface RuntimeUiSnapshot {
   activeSceneName: string;
   sceneFadeActive: boolean;
   cutsceneLetterbox: boolean;
+  minimap: MinimapSnapshot | null;
   statusToast: string | null;
 }
 
@@ -331,7 +345,12 @@ export class GameplayRuntime {
     const hotbarSig = (hud.hotbarSlots ?? [])
       .map((s) => `${s.id}:${s.count}`)
       .join(',');
-    const sig = `${localeKey}:${hud.enabled}:${hud.hpCurrent}/${hud.hpMax}:${hud.scoreValue}:${hud.bannerText}:${hud.activeHotbarIndex ?? 0}:${hotbarSig}:${this.activeDialogue?.assetId ?? ''}:${this.activeDialogue?.node.id ?? ''}:${this.interactPrompt ?? ''}:${this.gameStatus}:${scene.name}:${fadeActive}:${letterbox}:${this.statusToast ?? ''}`;
+    const minimap =
+      hud.enabled && hud.showMinimap ? this.buildMinimapSnapshot(scene) : null;
+    const mapSig = minimap
+      ? `${minimap.centerX.toFixed(1)},${minimap.centerY.toFixed(1)}:${minimap.blips.length}`
+      : 'off';
+    const sig = `${localeKey}:${hud.enabled}:${hud.hpCurrent}/${hud.hpMax}:${hud.scoreValue}:${hud.bannerText}:${hud.activeHotbarIndex ?? 0}:${hotbarSig}:${this.activeDialogue?.assetId ?? ''}:${this.activeDialogue?.node.id ?? ''}:${this.interactPrompt ?? ''}:${this.gameStatus}:${scene.name}:${fadeActive}:${letterbox}:${mapSig}:${this.statusToast ?? ''}`;
     if (sig === this.lastUiSignature) return;
     this.lastUiSignature = sig;
     this.hooks.onUiChange?.({
@@ -363,8 +382,77 @@ export class GameplayRuntime {
       activeSceneName: scene.name,
       sceneFadeActive: fadeActive,
       cutsceneLetterbox: letterbox,
+      minimap,
       statusToast: this.statusToast,
     });
+  }
+
+  private buildMinimapSnapshot(scene: Scene): MinimapSnapshot {
+    const entities = Object.values(scene.entities);
+    const player = entities.find(
+      (e) =>
+        e.visible &&
+        e.components.some((c) => c.type === 'CharacterController' && c.enabled)
+    );
+    const useXZ = scene.cameraMode === '3D';
+    const cx = player ? player.transform.position[0] : 0;
+    const cy = player
+      ? useXZ
+        ? -player.transform.position[2]
+        : player.transform.position[1]
+      : 0;
+    const range = 16;
+    const blips: MinimapBlip[] = [];
+
+    for (const ent of entities) {
+      if (!ent.visible) continue;
+      const ex = ent.transform.position[0];
+      const ey = useXZ ? -ent.transform.position[2] : ent.transform.position[1];
+
+      if (ent.components.some((c) => c.type === 'CharacterController' && c.enabled)) {
+        blips.push({ x: ex, y: ey, kind: 'player' });
+      } else if (ent.components.some((c) => c.type === 'EnemyAI' && c.enabled)) {
+        blips.push({ x: ex, y: ey, kind: 'enemy' });
+      } else if (ent.components.some((c) => c.type === 'PortalTrigger' && c.enabled)) {
+        blips.push({ x: ex, y: ey, kind: 'portal' });
+      } else if (ent.components.some((c) => c.type === 'DialogueTrigger' && c.enabled)) {
+        blips.push({ x: ex, y: ey, kind: 'npc' });
+      } else if (
+        ent.components.some(
+          (c) => c.type === 'RigidBody' && c.enabled && Boolean(c.pushable)
+        )
+      ) {
+        blips.push({ x: ex, y: ey, kind: 'crate' });
+      }
+
+      const tm = ent.components.find((c) => c.type === 'Tilemap' && c.enabled);
+      if (tm && tm.type === 'Tilemap') {
+        const cell = tm.cellSize || 1;
+        const layers =
+          Array.isArray(tm.layers) && tm.layers.length > 0
+            ? tm.layers
+            : [{ visible: true, collidable: true, tiles: tm.tiles ?? {} }];
+        for (const layer of layers) {
+          if (!layer.visible || !layer.collidable) continue;
+          let cap = 0;
+          for (const [k, tid] of Object.entries(layer.tiles ?? {})) {
+            if (!tid || cap > 240) continue;
+            const parts = k.split(',').map(Number);
+            if (parts.length < 2) continue;
+            const tx = ent.transform.position[0] + parts[0] * cell;
+            const ty = useXZ
+              ? -(ent.transform.position[2] + (parts[2] ?? 0) * cell)
+              : ent.transform.position[1] + parts[1] * cell;
+            if (Math.abs(tx - cx) <= range && Math.abs(ty - cy) <= range) {
+              blips.push({ x: tx, y: ty, kind: 'tile' });
+              cap += 1;
+            }
+          }
+        }
+      }
+    }
+
+    return { centerX: cx, centerY: cy, range, blips };
   }
 
   spawnPrefab(

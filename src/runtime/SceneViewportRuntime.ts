@@ -33,6 +33,7 @@ import { GltfAssetLoader } from './GltfAssetLoader';
 import { ParallaxLayerInstance } from './ParallaxBackgroundHelper';
 import { ParticleEmitterInstance } from './ParticleSystem';
 import { PostProcessingPipeline } from './PostProcessingPipeline';
+import { InputReplayRecorder, type ReplayMode } from './ReplayRecorder';
 import type { RuntimeInputState } from './ScriptRunner';
 import {
   advanceTimeOfDay,
@@ -68,6 +69,7 @@ export interface ViewportCallbacks {
     frameMs: number;
   }) => void;
   onLog?: (level: 'info' | 'warn' | 'error', message: string) => void;
+  onReplayStatus?: (status: { mode: ReplayMode; frames: number }) => void;
 }
 
 interface MeshRuntimeEntry {
@@ -127,6 +129,8 @@ export class SceneViewportRuntime {
   private gltfLoader = new GltfAssetLoader();
   private audioMixer = new AudioMixer();
   private gamepadPoller = new GamepadInputPoller();
+  private replayRecorder = new InputReplayRecorder();
+  private replayGhostMesh: THREE.Mesh;
   private postProcessing: PostProcessingPipeline;
   private gameplayRuntime: GameplayRuntime;
   private entityRecords = new Map<string, EntityRuntimeRecord>();
@@ -190,6 +194,19 @@ export class SceneViewportRuntime {
 
     this.ambientLight = new THREE.AmbientLight('#8d9ec4', 0.65);
     this.threeScene.add(this.ambientLight);
+
+    // Phase 22: Translucent cyan Speedrun Replay Ghost Marker
+    this.replayGhostMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.65, 1.05, 0.35),
+      new THREE.MeshBasicMaterial({
+        color: '#5cd6ed',
+        transparent: true,
+        opacity: 0.42,
+        wireframe: false,
+      })
+    );
+    this.replayGhostMesh.visible = false;
+    this.threeScene.add(this.replayGhostMesh);
 
     this.contentRoot = new THREE.Group();
     this.contentRoot.name = 'VoksaSceneRoot';
@@ -869,6 +886,40 @@ export class SceneViewportRuntime {
     if (this.playState === 'paused') {
       this.pendingStepCount += 1;
     }
+  }
+
+  startReplayRecording(): void {
+    if (!this.currentProject) return;
+    const scene = getActiveScene(this.currentProject);
+    this.replayRecorder.startRecording(scene.id);
+    this.replayGhostMesh.visible = false;
+    this.callbacks.onReplayStatus?.({ mode: 'recording', frames: 0 });
+  }
+
+  stopReplayRecording(): void {
+    this.replayRecorder.stopRecording();
+    this.callbacks.onReplayStatus?.({
+      mode: 'idle',
+      frames: this.replayRecorder.getFrameCount(),
+    });
+  }
+
+  startReplayPlayback(): boolean {
+    const ok = this.replayRecorder.startPlayback();
+    this.callbacks.onReplayStatus?.({
+      mode: ok ? 'playing' : 'idle',
+      frames: this.replayRecorder.getFrameCount(),
+    });
+    return ok;
+  }
+
+  stopReplayPlayback(): void {
+    this.replayRecorder.stopPlayback();
+    this.replayGhostMesh.visible = false;
+    this.callbacks.onReplayStatus?.({
+      mode: 'idle',
+      frames: this.replayRecorder.getFrameCount(),
+    });
   }
 
   syncProject(project: VoksaProject): void {
@@ -1705,7 +1756,45 @@ export class SceneViewportRuntime {
 
     if (runGameplay && this.currentProject) {
       this.gamepadPoller.pollInto(this.inputState);
-      this.gameplayRuntime.step(this.currentProject, this.inputState, simDt);
+      let activeInput = this.inputState;
+      const rMode = this.replayRecorder.getMode();
+      if (rMode === 'playing') {
+        const repStep = this.replayRecorder.stepPlayback(simDt);
+        if (repStep.input) {
+          activeInput = repStep.input;
+        }
+        if (repStep.ghostPos) {
+          this.replayGhostMesh.visible = true;
+          this.replayGhostMesh.position.set(
+            repStep.ghostPos[0],
+            repStep.ghostPos[1] + 0.52,
+            repStep.ghostPos[2]
+          );
+        }
+        if (repStep.finished) {
+          this.replayGhostMesh.visible = false;
+          this.callbacks.onReplayStatus?.({
+            mode: 'idle',
+            frames: this.replayRecorder.getFrameCount(),
+          });
+        }
+      } else {
+        this.replayGhostMesh.visible = false;
+      }
+
+      if (rMode === 'recording') {
+        const sc = getActiveScene(this.currentProject);
+        const pl = Object.values(sc.entities).find((e) =>
+          e.components.some((c) => c.type === 'CharacterController' && c.enabled)
+        );
+        this.replayRecorder.recordFrame(
+          simDt,
+          activeInput,
+          pl ? pl.transform.position : [0, 0, 0]
+        );
+      }
+
+      this.gameplayRuntime.step(this.currentProject, activeInput, simDt);
       this.inputState.keysPressedThisFrame.clear();
       this.syncLiveRuntimeMutations();
     }

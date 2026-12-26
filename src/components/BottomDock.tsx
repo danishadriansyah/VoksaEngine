@@ -32,6 +32,10 @@ import {
   getActiveScene,
 } from '../engine/commandDispatcher';
 import {
+  generateProceduralDungeon,
+  type DungeonGenMode,
+} from '../engine/dungeonGenerator';
+import {
   deleteAssetFromSharedLibrary,
   listSharedLibraryAssets,
   saveAssetToSharedLibrary,
@@ -87,6 +91,9 @@ export function BottomDock() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [assetQuery, setAssetQuery] = useState('');
   const [dragHover, setDragHover] = useState(false);
+  const [dungeonMode, setDungeonMode] = useState<DungeonGenMode>('topdown');
+  const [dungeonSeed, setDungeonSeed] = useState(1337);
+  const [dungeonRooms, setDungeonRooms] = useState(5);
   const [dockHeight, setDockHeight] = useState(196);
   const [dockCollapsed, setDockCollapsed] = useState(false);
 
@@ -848,6 +855,82 @@ export function BottomDock() {
                 </div>
               )}
             </div>
+
+            {/* Phase 22: Procedural Dungeon / Room Generator (BSP) */}
+            {activeTilemapEntity && activeTilemapComp && (
+              <div className="flex flex-wrap items-center gap-2 bg-[#1a1b20] border border-[#2f3035] rounded px-2 py-1 text-[10px]">
+                <span className="font-headline uppercase tracking-wider text-[#5cd6ed] font-semibold">
+                  Dungeon Gen (BSP)
+                </span>
+                <select
+                  value={dungeonMode}
+                  onChange={(e) => setDungeonMode(e.target.value as DungeonGenMode)}
+                  className="bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-0.5 text-[10px]"
+                >
+                  <option value="topdown">Top-Down Rooms</option>
+                  <option value="platformer">Platformer Chambers</option>
+                </select>
+                <label className="flex items-center gap-1 text-[#b4b3bc]">
+                  <span>Seed</span>
+                  <input
+                    type="number"
+                    value={dungeonSeed}
+                    onChange={(e) => setDungeonSeed(parseInt(e.target.value, 10) || 1)}
+                    className="w-16 bg-[#0d0e13] border border-[#2f3035] rounded px-1 py-0.5 font-mono"
+                  />
+                </label>
+                <label className="flex items-center gap-1 text-[#b4b3bc]">
+                  <span>Rooms</span>
+                  <input
+                    type="number"
+                    min={3}
+                    max={10}
+                    value={dungeonRooms}
+                    onChange={(e) =>
+                      setDungeonRooms(Math.max(3, Math.min(10, parseInt(e.target.value, 10) || 5)))
+                    }
+                    className="w-11 bg-[#0d0e13] border border-[#2f3035] rounded px-1 py-0.5 font-mono"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextSeed = Math.floor(Math.random() * 99999) + 1;
+                    setDungeonSeed(nextSeed);
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-[#292a2f] hover:bg-[#35373e] border border-[#2f3035] text-[#b4b3bc] cursor-pointer"
+                >
+                  Rnd
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = generateProceduralDungeon({
+                      mode: dungeonMode,
+                      seed: dungeonSeed,
+                      roomCount: dungeonRooms,
+                    });
+                    executeCommands(
+                      [
+                        {
+                          type: 'PAINT_TILES',
+                          entityId: activeTilemapEntity.id,
+                          layerId: activeTilemapComp.activeLayerId,
+                          cells: res.cells,
+                        },
+                      ],
+                      `Generated ${dungeonMode} dungeon (seed ${res.seed}, ${res.rooms.length} rooms).`
+                    );
+                    showToast(
+                      `Generated ${res.rooms.length} rooms (seed #${res.seed})`
+                    );
+                  }}
+                  className="px-2 py-0.5 rounded bg-[#e07a42] hover:bg-[#ffb692] text-[#1a0a00] font-semibold cursor-pointer"
+                >
+                  Generate Dungeon
+                </button>
+              </div>
+            )}
 
             {/* Tile Palette Swatches */}
             <div className="flex flex-wrap gap-1.5">

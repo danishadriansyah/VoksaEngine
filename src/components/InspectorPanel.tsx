@@ -1077,6 +1077,19 @@ export function InspectorPanel() {
                 />
                 <span>Inventory Hotbar</span>
               </label>
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(hud.showMinimap)}
+                  onChange={(e) =>
+                    executeCommands([
+                      { type: 'UPDATE_HUD', patch: { showMinimap: e.target.checked } },
+                    ])
+                  }
+                  className="accent-[#5cd6ed]"
+                />
+                <span>Minimap</span>
+              </label>
             </div>
 
             <div className="grid grid-cols-3 gap-1.5">
