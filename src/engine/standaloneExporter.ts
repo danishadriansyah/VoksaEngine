@@ -991,6 +991,45 @@ function bootGame(sourceProject) {
   };
 
   const fireRules = (ent, trig, param) => {
+    const runVisualNodes = (g) => {
+      if (!Array.isArray(g.nodes) || !g.nodes.length || trig === 'onTriggerExit') return;
+      const entryKind = trig === 'onStart' ? 'trigger_start' : trig === 'onUpdate' ? 'trigger_update' : trig === 'onKeyPress' ? 'trigger_key' : 'trigger_enter';
+      const arg = trig === 'onTriggerEnter' && param ? (sceneData.entities[param]?.name || param) : (param || '');
+      const nmap = new Map(g.nodes.map((n) => [n.id, n]));
+      const edges = g.edges || [];
+      const q = [];
+      for (const n of g.nodes) {
+        if (n.kind !== entryKind) continue;
+        if (entryKind === 'trigger_key' && n.param?.trim() && n.param.trim().toLowerCase() !== arg.toLowerCase()) continue;
+        if (entryKind === 'trigger_enter' && n.param?.trim() && arg && n.param.trim().toLowerCase() !== arg.toLowerCase()) continue;
+        for (const e of edges) if (e.fromNodeId === n.id && e.fromPort === 'out') q.push(e.toNodeId);
+      }
+      let steps = 0;
+      while (q.length && steps++ < 48) {
+        const nd = nmap.get(q.shift()); if (!nd) continue;
+        if (nd.kind.startsWith('cond_')) {
+          const th = Number(nd.param) || 0;
+          let ok = false;
+          if (nd.kind === 'cond_compare_score') ok = (hud.scoreValue || 0) >= th;
+          else if (nd.kind === 'cond_compare_hp') ok = (hud.hpCurrent || 0) <= th;
+          else if (nd.kind === 'cond_has_item') ok = (hud.hotbarSlots || []).some((s) => s.name.toLowerCase() === (nd.param || '').trim().toLowerCase() && s.count > 0);
+          else if (nd.kind === 'cond_random') ok = Math.random() * 100 < th;
+          const port = ok ? 'true' : 'false';
+          for (const e of edges) if (e.fromNodeId === nd.id && e.fromPort === port) q.push(e.toNodeId);
+        } else if (nd.kind.startsWith('action_')) {
+          if (nd.kind === 'action_add_score') { hud.scoreValue += Number(nd.param) || 10; audio.playSfx('coin'); renderHud(); }
+          else if (nd.kind === 'action_modify_hp') { hud.hpCurrent = Math.max(0, Math.min(hud.hpMax, hud.hpCurrent + (Number(nd.param) || 0))); renderHud(); }
+          else if (nd.kind === 'action_sfx') audio.playSfx(nd.param || 'coin');
+          else if (nd.kind === 'action_shake') { const [iR, dR] = (nd.param || '0.3,200').split(','); triggerShake(Number(iR) || 0.3, Number(dR) || 200); }
+          else if (nd.kind === 'action_hitstop') triggerHitstop(Number(nd.param) || 50);
+          else if (nd.kind === 'action_burst') spawnBurst(ent.id, 20);
+          else if (nd.kind === 'action_dialogue') startDialogue(nd.param);
+          else if (nd.kind === 'action_teleport') { const pts = (nd.param || '').split(',').map(Number); if (pts.length >= 2 && pts.every(Number.isFinite)) ent.transform.position = [pts[0], pts[1], pts[2] || 0]; }
+          else if (nd.kind === 'action_anim_tag') { const sp = ent.components.find((c) => c.type === 'SpriteRenderer'); if (sp) { sp.activeTag = nd.param || ''; sp.playing = true; } }
+          for (const e of edges) if (e.fromNodeId === nd.id && e.fromPort === 'out') q.push(e.toNodeId);
+        }
+      }
+    };
     for (const g of ent.components.filter((c) => c.type === 'EventGraph' && c.enabled)) {
       for (const r of g.rules || []) {
         if (!r.enabled || r.trigger !== trig) continue;
@@ -1020,7 +1059,22 @@ function bootGame(sourceProject) {
         else if (r.action === 'TOGGLE_VISIBILITY') tgt.visible = !tgt.visible;
         else if (r.action === 'DESTROY_ENTITY') tgt.visible = false;
       }
+      runVisualNodes(g);
     }
+  };
+
+  const samplePathPt = (pts, tNorm, curve, closed) => {
+    const n = pts.length;
+    if (n < 2) return pts[0] || [0, 0, 0];
+    const spans = closed ? n : n - 1;
+    const ct = closed ? ((tNorm % 1) + 1) % 1 : Math.max(0, Math.min(1, tNorm));
+    const sc = ct * spans, si = Math.min(spans - 1, Math.floor(sc)), lt = sc - si;
+    const gp = (i) => closed ? pts[((i % n) + n) % n] : pts[Math.max(0, Math.min(n - 1, i))];
+    const p1 = gp(si), p2 = gp(si + 1);
+    if (curve === 'linear' || n < 3) return [p1[0] + (p2[0] - p1[0]) * lt, p1[1] + (p2[1] - p1[1]) * lt, p1[2] + (p2[2] - p1[2]) * lt];
+    const p0 = gp(si - 1), p3 = gp(si + 2), t2 = lt * lt, t3 = t2 * lt;
+    const cr = (a, b, c, d) => 0.5 * (2*b + (-a+c)*lt + (2*a-5*b+4*c-d)*t2 + (-a+3*b-3*c+d)*t3);
+    return [cr(p0[0], p1[0], p2[0], p3[0]), cr(p0[1], p1[1], p2[1], p3[1]), cr(p0[2], p1[2], p2[2], p3[2])];
   };
 
   const makeCtx = (ent) => ({
@@ -1246,6 +1300,21 @@ function bootGame(sourceProject) {
             ent.transform.position = [px + (tx - px) * k, py + (ty - py) * k, pz + (tz - pz) * k];
           }
           if (mp.carryPlayer !== false) platDeltas.set(ent.id, [ent.transform.position[0] - px, ent.transform.position[1] - py, ent.transform.position[2] - pz]);
+        }
+        const pf = ent.components.find((c) => c.type === 'PathFollower' && c.enabled && c.playing);
+        if (pf && Array.isArray(pf.points) && pf.points.length >= 2) {
+          const sim = getSim(ent.id);
+          if (!sim.pathOrigin) { sim.pathOrigin = [...ent.transform.position]; sim.pathT = 0; sim.pathDir = 1; }
+          const closed = pf.mode === 'loop';
+          const stepT = (Math.max(0.05, pf.speed || 2) * simDt) / Math.max(1, pf.points.length * 2.5);
+          if (pf.mode === 'loop') sim.pathT = (sim.pathT + stepT) % 1;
+          else if (pf.mode === 'pingpong') { sim.pathT += stepT * sim.pathDir; if (sim.pathT >= 1) { sim.pathT = 1; sim.pathDir = -1; } else if (sim.pathT <= 0) { sim.pathT = 0; sim.pathDir = 1; } }
+          else sim.pathT = Math.min(1, sim.pathT + stepT);
+          const p = samplePathPt(pf.points, sim.pathT, pf.curve || 'catmullRom', closed);
+          const ox = pf.relativeToStart !== false ? sim.pathOrigin[0] : 0, oy = pf.relativeToStart !== false ? sim.pathOrigin[1] : 0, oz = pf.relativeToStart !== false ? sim.pathOrigin[2] : 0;
+          const prev = [...ent.transform.position];
+          ent.transform.position = [ox + p[0], oy + p[1], oz + p[2]];
+          platDeltas.set(ent.id, [ent.transform.position[0] - prev[0], ent.transform.position[1] - prev[1], ent.transform.position[2] - prev[2]]);
         }
       }
       for (const ent of Object.values(sceneData.entities)) {

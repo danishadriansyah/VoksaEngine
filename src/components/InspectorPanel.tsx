@@ -83,6 +83,7 @@ const ADDABLE_COMPONENTS: Array<{
   { type: 'Tilemap', label: 'Tilemap / 3D GridMap (Multi-Layer)', phase: 'P8' },
   { type: 'ParallaxLayer', label: 'Parallax Background Layer', phase: 'P8' },
   { type: 'MovingPlatform', label: 'Moving Platform (Waypoints + Carry)', phase: 'P8' },
+  { type: 'PathFollower', label: 'Path2D / Path3D Follower (Spline Route)', phase: 'P20' },
   { type: 'CharacterController', label: 'Character Controller (WASD/Jump/Atk)', phase: 'P2' },
   { type: 'Health', label: 'Health & Combat Damage / HP', phase: 'P5' },
   { type: 'EnemyAI', label: 'Enemy AI (Patrol / Chase)', phase: 'P5' },
@@ -265,6 +266,8 @@ function componentIcon(type: ComponentType) {
       return <ImageIcon className="w-3.5 h-3.5 text-[#5cd6ed]" />;
     case 'MovingPlatform':
       return <Zap className="w-3.5 h-3.5 text-[#e07a42]" />;
+    case 'PathFollower':
+      return <Workflow className="w-3.5 h-3.5 text-[#5cd6ed]" />;
     case 'Collider':
     case 'RigidBody':
       return <Target className="w-3.5 h-3.5 text-[#4ade80]" />;
@@ -3620,6 +3623,139 @@ export function InspectorPanel() {
         );
       }
 
+      case 'PathFollower': {
+        const pts = comp.points ?? [];
+        return (
+          <div className="space-y-2 text-[11px]">
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Curve</span>
+                <select
+                  value={comp.curve}
+                  onChange={(e) => patchComponent(comp.id, { curve: e.target.value })}
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-1 text-xs"
+                >
+                  <option value="catmullRom">Catmull-Rom Spline</option>
+                  <option value="linear">Linear Segments</option>
+                </select>
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Loop Mode</span>
+                <select
+                  value={comp.mode}
+                  onChange={(e) => patchComponent(comp.id, { mode: e.target.value })}
+                  className="w-full bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 py-1 text-xs"
+                >
+                  <option value="loop">Loop Closed</option>
+                  <option value="pingpong">Ping-Pong</option>
+                  <option value="once">Once</option>
+                </select>
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2 items-center">
+              <label className="space-y-0.5">
+                <span className="text-[10px] text-[#76767d]">Speed (u/s)</span>
+                <input
+                  type="number"
+                  min={0.1}
+                  step={0.2}
+                  value={comp.speed}
+                  onChange={(e) =>
+                    patchComponent(comp.id, {
+                      speed: Math.max(0.1, parseFloat(e.target.value) || 2),
+                    })
+                  }
+                  className="w-full h-6 bg-[#0d0e13] border border-[#2f3035] rounded px-1.5 font-mono text-xs"
+                />
+              </label>
+              <div className="flex flex-col gap-1 pt-2 text-[10px] text-[#b4b3bc]">
+                <label className="flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={comp.orientToPath}
+                    onChange={(e) =>
+                      patchComponent(comp.id, { orientToPath: e.target.checked })
+                    }
+                    className="accent-[#5cd6ed]"
+                  />
+                  <span>Orient to Path</span>
+                </label>
+                <label className="flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={comp.showPathInEditor !== false}
+                    onChange={(e) =>
+                      patchComponent(comp.id, { showPathInEditor: e.target.checked })
+                    }
+                    className="accent-[#e07a42]"
+                  />
+                  <span>Show Spline Gizmo</span>
+                </label>
+              </div>
+            </div>
+            <div className="border-t border-[#2f3035] pt-2 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-semibold uppercase text-[#5cd6ed]">
+                  Waypoints ({pts.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const last = pts[pts.length - 1] ?? [0, 0, 0];
+                    patchComponent(comp.id, {
+                      points: [...pts, [last[0] + 2, last[1], last[2]]],
+                    });
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-[#292a2f] hover:bg-[#35373e] border border-[#2f3035] text-[10px] text-[#ffb692] cursor-pointer"
+                >
+                  + Point
+                </button>
+              </div>
+              {pts.map((pt, idx) => (
+                <div key={idx} className="flex items-center gap-1">
+                  <span className="font-mono text-[9px] text-[#76767d] w-4">#{idx}</span>
+                  {([0, 1, 2] as const).map((axis) => (
+                    <input
+                      key={axis}
+                      type="number"
+                      step={0.5}
+                      value={pt[axis]}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value) || 0;
+                        const nextPts = pts.map((p, i) =>
+                          i === idx
+                            ? ([
+                                axis === 0 ? val : p[0],
+                                axis === 1 ? val : p[1],
+                                axis === 2 ? val : p[2],
+                              ] as Vec3)
+                            : p
+                        );
+                        patchComponent(comp.id, { points: nextPts });
+                      }}
+                      className="w-14 h-5 bg-[#0d0e13] border border-[#2f3035] rounded px-1 font-mono text-[10px]"
+                    />
+                  ))}
+                  {pts.length > 2 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patchComponent(comp.id, {
+                          points: pts.filter((_, i) => i !== idx),
+                        })
+                      }
+                      className="text-[#76767d] hover:text-[#f87171] cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      }
+
       case 'EventGraph': {
         const updateRule = (ruleId: string, patch: Partial<VisualEventRule>) => {
           const nextRules = comp.rules.map((r) =>
@@ -3651,6 +3787,13 @@ export function InspectorPanel() {
 
         return (
           <div className="space-y-2 text-[11px]">
+            <button
+              type="button"
+              onClick={() => useEngineStore.getState().setBottomTab('blueprint')}
+              className="w-full py-1.5 rounded bg-[#004e5a]/60 hover:bg-[#5cd6ed] border border-[#5cd6ed]/60 text-[#5cd6ed] hover:text-[#1a0a00] font-semibold text-[11px] transition-colors cursor-pointer"
+            >
+              Open Node-Based Blueprint Graph ({(comp.nodes ?? []).length} nodes)
+            </button>
             {comp.rules.map((rule, idx) => (
               <div
                 key={rule.id}

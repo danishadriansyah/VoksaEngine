@@ -31,6 +31,7 @@ const PRESETS: Array<{ preset: EntityPreset; label: string; badge: string }> = [
   { preset: 'tilemap', label: 'Tilemap / GridMap', badge: 'Grid' },
   { preset: 'parallax', label: 'Parallax Background', badge: 'BG' },
   { preset: 'movingPlatform', label: 'Moving Platform (One-Way)', badge: 'Plat' },
+  { preset: 'pathRoute', label: 'Waypoint Path2D/3D Route', badge: 'Path' },
   { preset: 'slope', label: 'Walkable Slope / Ramp', badge: 'Ramp' },
   { preset: 'camera', label: 'Camera', badge: 'Cam' },
   { preset: 'directionalLight', label: 'Directional Light', badge: 'Light' },

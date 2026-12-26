@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { getActiveScene } from '../engine/commandDispatcher';
+import { samplePathPolyline } from '../engine/pathSpline';
 import { getActiveTilemapLayer, getEffectiveTilemapLayers } from '../engine/tilePalette';
 import type {
   CameraComponent,
@@ -11,6 +12,7 @@ import type {
   ParallaxLayerComponent,
   ParticleEmitterComponent,
   ParticlePreset,
+  PathFollowerComponent,
   ShaderEffectComponent,
   SpriteRendererComponent,
   TilemapComponent,
@@ -90,6 +92,7 @@ interface EntityRuntimeRecord {
   lights: Map<string, { light: THREE.Light; helper: THREE.Mesh; baseIntensity: number; flicker: boolean; flickerSpeed: number; flickerAmount: number; signature: string }>;
   cameras: Map<string, { camera: THREE.Camera; helper: THREE.Group; signature: string }>;
   colliders: Map<string, { helper: THREE.LineSegments; signature: string }>;
+  paths: Map<string, { helper: THREE.Group; signature: string }>;
 }
 
 const DEG2RAD = Math.PI / 180;
@@ -919,6 +922,7 @@ export class SceneViewportRuntime {
           lights: new Map(),
           cameras: new Map(),
           colliders: new Map(),
+          paths: new Map(),
         });
       }
     }
@@ -1001,6 +1005,13 @@ export class SceneViewportRuntime {
         rec.colliders.delete(cid);
       }
     }
+    for (const [cid, entry] of rec.paths.entries()) {
+      if (!activeIds.has(cid)) {
+        rec.group.remove(entry.helper);
+        this.disposeObject3D(entry.helper);
+        rec.paths.delete(cid);
+      }
+    }
     for (const [cid, tm] of rec.tilemaps.entries()) {
       if (!activeIds.has(cid)) {
         rec.group.remove(tm.group);
@@ -1043,8 +1054,54 @@ export class SceneViewportRuntime {
         this.syncCameraComponent(entity.id, comp, rec, showHelpers);
       } else if (comp.type === 'Collider') {
         this.syncColliderComponent(entity.id, comp, rec, showColliderHelpers);
+      } else if (comp.type === 'PathFollower') {
+        this.syncPathFollowerGizmo(comp, rec, showHelpers);
       }
     }
+  }
+
+  private syncPathFollowerGizmo(
+    comp: PathFollowerComponent,
+    rec: EntityRuntimeRecord,
+    showHelpers: boolean
+  ): void {
+    const visible = Boolean(showHelpers && comp.enabled && comp.showPathInEditor !== false);
+    const sig = `${comp.curve}:${comp.mode}:${JSON.stringify(comp.points)}`;
+    const existing = rec.paths.get(comp.id);
+    if (existing && existing.signature === sig) {
+      existing.helper.visible = visible;
+      return;
+    }
+    if (existing) {
+      rec.group.remove(existing.helper);
+      this.disposeObject3D(existing.helper);
+      rec.paths.delete(comp.id);
+    }
+
+    const helper = new THREE.Group();
+    helper.visible = visible;
+    if (comp.points.length >= 2) {
+      const poly = samplePathPolyline(
+        comp.points,
+        comp.curve,
+        comp.mode === 'loop',
+        12
+      );
+      const verts = poly.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
+      const lineGeom = new THREE.BufferGeometry().setFromPoints(verts);
+      const lineMat = new THREE.LineBasicMaterial({ color: '#5cd6ed' });
+      helper.add(new THREE.Line(lineGeom, lineMat));
+
+      const dotGeom = new THREE.SphereGeometry(0.11, 8, 8);
+      const dotMat = new THREE.MeshBasicMaterial({ color: '#ffb692' });
+      for (const pt of comp.points) {
+        const dot = new THREE.Mesh(dotGeom, dotMat);
+        dot.position.set(pt[0], pt[1], pt[2]);
+        helper.add(dot);
+      }
+    }
+    rec.group.add(helper);
+    rec.paths.set(comp.id, { helper, signature: sig });
   }
 
   private syncParticleComponent(
@@ -1752,6 +1809,7 @@ export class SceneViewportRuntime {
     for (const l of rec.lights.values()) this.disposeObject3D(l.helper);
     for (const c of rec.cameras.values()) this.disposeObject3D(c.helper);
     for (const col of rec.colliders.values()) this.disposeObject3D(col.helper);
+    for (const pt of rec.paths.values()) this.disposeObject3D(pt.helper);
     rec.group.parent?.remove(rec.group);
   }
 

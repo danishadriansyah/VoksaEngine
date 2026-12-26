@@ -21,6 +21,7 @@ export type BottomDockTab =
   | 'assets'
   | 'tilemap'
   | 'timeline'
+  | 'blueprint'
   | 'data'
   | 'audio'
   | 'library'

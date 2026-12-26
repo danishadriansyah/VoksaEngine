@@ -8,6 +8,7 @@ export type ComponentType =
   | 'Tilemap'
   | 'ParallaxLayer'
   | 'MovingPlatform'
+  | 'PathFollower'
   | 'Collider'
   | 'RigidBody'
   | 'CharacterController'
@@ -185,6 +186,19 @@ export interface MovingPlatformComponent extends BaseComponent {
   carryPlayer: boolean;
 }
 
+export interface PathFollowerComponent extends BaseComponent {
+  type: 'PathFollower';
+  /** Waypoint control points for Godot Path2D/Path3D style spline routes */
+  points: Vec3[];
+  curve: 'linear' | 'catmullRom';
+  mode: 'loop' | 'pingpong' | 'once';
+  speed: number;
+  playing: boolean;
+  relativeToStart: boolean;
+  orientToPath: boolean;
+  showPathInEditor?: boolean;
+}
+
 export type ColliderSlope = 'none' | 'left_up' | 'right_up';
 
 export interface ColliderComponent extends BaseComponent {
@@ -331,9 +345,51 @@ export interface VisualEventRule {
   actionValue: string;
 }
 
+export type VisualNodeKind =
+  | 'trigger_start'
+  | 'trigger_update'
+  | 'trigger_key'
+  | 'trigger_enter'
+  | 'cond_compare_score'
+  | 'cond_compare_hp'
+  | 'cond_has_item'
+  | 'cond_random'
+  | 'action_add_score'
+  | 'action_modify_hp'
+  | 'action_sfx'
+  | 'action_shake'
+  | 'action_hitstop'
+  | 'action_burst'
+  | 'action_dialogue'
+  | 'action_give_item'
+  | 'action_teleport'
+  | 'action_anim_tag'
+  | 'action_play_clip'
+  | 'action_log';
+
+export interface VisualScriptNode {
+  id: string;
+  kind: VisualNodeKind;
+  label: string;
+  x: number;
+  y: number;
+  param: string;
+  param2?: string;
+}
+
+export interface VisualScriptEdge {
+  id: string;
+  fromNodeId: string;
+  fromPort: 'out' | 'true' | 'false';
+  toNodeId: string;
+}
+
 export interface EventGraphComponent extends BaseComponent {
   type: 'EventGraph';
   rules: VisualEventRule[];
+  /** Phase 20: Optional node-based Blueprint / VisualScript graph */
+  nodes?: VisualScriptNode[];
+  edges?: VisualScriptEdge[];
 }
 
 export type KeyframeEasing = 'linear' | 'easeInOut' | 'easeOut' | 'step';
@@ -492,6 +548,7 @@ export type EntityComponent =
   | TilemapComponent
   | ParallaxLayerComponent
   | MovingPlatformComponent
+  | PathFollowerComponent
   | ColliderComponent
   | RigidBodyComponent
   | CharacterControllerComponent

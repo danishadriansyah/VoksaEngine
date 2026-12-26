@@ -7,6 +7,7 @@ import {
   Eraser,
   Film,
   FolderArchive,
+  GitBranch,
   Grid3X3,
   Image as ImageIcon,
   Library,
@@ -46,6 +47,7 @@ import { importAssetFiles } from '../engine/voksaPixelImporter';
 import { AudioMixer, type RetroSfxName } from '../runtime/AudioMixer';
 import { DataTablesDock } from './DataTablesDock';
 import { TimelineEditorDock } from './TimelineEditorDock';
+import { VisualScriptDock } from './VisualScriptDock';
 import { useConsoleStore } from '../store/useConsoleStore';
 import { useEngineStore } from '../store/useEngineStore';
 import type { TilemapComponent } from '../types/components';
@@ -251,6 +253,19 @@ export function BottomDock() {
           >
             <Film className="w-3.5 h-3.5" />
             <span>Timeline</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setBottomTab('blueprint')}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-t text-[11px] font-medium transition-colors cursor-pointer ${
+              bottomTab === 'blueprint'
+                ? 'bg-[#1a1b20] text-[#ffb692] border-t-2 border-[#e07a42]'
+                : 'text-[#b4b3bc] hover:text-[#e3e2e8]'
+            }`}
+          >
+            <GitBranch className="w-3.5 h-3.5" />
+            <span>Blueprint</span>
           </button>
 
           <button
@@ -1078,6 +1093,8 @@ export function BottomDock() {
       )}
 
       {!dockCollapsed && bottomTab === 'timeline' && <TimelineEditorDock />}
+
+      {!dockCollapsed && bottomTab === 'blueprint' && <VisualScriptDock />}
 
       {!dockCollapsed && bottomTab === 'data' && <DataTablesDock />}
 

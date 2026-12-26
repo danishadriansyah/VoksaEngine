@@ -268,6 +268,25 @@ export function createDefaultComponent(
         carryPlayer: true,
         ...overrides,
       } as EntityComponent;
+    case 'PathFollower':
+      return {
+        ...base,
+        type: 'PathFollower',
+        points: [
+          [0, 0, 0],
+          [2.5, 1.4, 0],
+          [5.0, 0, 0],
+          [2.5, -1.2, 0],
+        ],
+        curve: 'catmullRom',
+        mode: 'loop',
+        speed: 2.4,
+        playing: true,
+        relativeToStart: true,
+        orientToPath: false,
+        showPathInEditor: true,
+        ...overrides,
+      } as EntityComponent;
     case 'Collider':
       return {
         ...base,
@@ -387,6 +406,8 @@ export function createDefaultComponent(
             actionValue: 'Entity started in Play Mode!',
           },
         ],
+        nodes: [],
+        edges: [],
         ...overrides,
       } as EntityComponent;
     case 'AnimationPlayer': {
@@ -759,6 +780,17 @@ export function createComponentsForPreset(
           mode: 'pingpong',
           carryPlayer: true,
         }),
+      ];
+    case 'pathRoute':
+      return [
+        createDefaultComponent('MeshRenderer', {
+          source: 'primitive',
+          primitive: 'sphere',
+          color: '#5cd6ed',
+          roughness: 0.35,
+          metalness: 0.25,
+        }),
+        createDefaultComponent('PathFollower'),
       ];
     case 'parallax':
       return [

@@ -149,6 +149,7 @@ export type EntityPreset =
   | 'portal'
   | 'projectile'
   | 'movingPlatform'
+  | 'pathRoute'
   | 'parallax'
   | 'slope'
   | 'trigger';

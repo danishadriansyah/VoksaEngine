@@ -14,6 +14,8 @@ import {
   resolveInputMap,
   wasActionPressed,
 } from '../engine/inputMap';
+import { computePathLength, samplePathPoint } from '../engine/pathSpline';
+import { traverseVisualScriptGraph } from '../engine/visualScriptGraph';
 import type {
   AnimationPlayerComponent,
   AnimatorComponent,
@@ -27,6 +29,7 @@ import type {
   LightComponent,
   MovingPlatformComponent,
   ParticlePreset,
+  PathFollowerComponent,
   PortalTriggerComponent,
   ProjectileComponent,
   RigidBodyComponent,
@@ -34,6 +37,7 @@ import type {
   SpriteAnimationEvent,
   SpriteRendererComponent,
   VisualEventRule,
+  VisualScriptNode,
 } from '../types/components';
 import type {
   DialogueAsset,
@@ -89,6 +93,9 @@ interface EntitySimState {
   platformWaypointIdx: number;
   platformDir: 1 | -1;
   platformPauseMs: number;
+  pathOrigin: Vec3 | null;
+  pathProgress: number;
+  pathDir: 1 | -1;
   animClipId: string | null;
   animTime: number;
   animPlaying: boolean;
@@ -814,6 +821,9 @@ export class GameplayRuntime {
         platformWaypointIdx: 1,
         platformDir: 1,
         platformPauseMs: 0,
+        pathOrigin: null,
+        pathProgress: 0,
+        pathDir: 1,
         animClipId: null,
         animTime: 0,
         animPlaying: false,
@@ -1213,7 +1223,71 @@ export class GameplayRuntime {
         }
         this.executeVisualRuleAction(project, scene, entity, rule);
       }
+
+      // Phase 20: Node-Based Blueprint Visual Scripting Graph evaluation
+      if (graph.nodes && graph.nodes.length > 0 && trigger !== 'onTriggerExit') {
+        const entryKind =
+          trigger === 'onStart'
+            ? 'trigger_start'
+            : trigger === 'onUpdate'
+              ? 'trigger_update'
+              : trigger === 'onKeyPress'
+                ? 'trigger_key'
+                : 'trigger_enter';
+        const triggerArg =
+          trigger === 'onTriggerEnter' && param
+            ? scene.entities[param]?.name ?? param
+            : param;
+        traverseVisualScriptGraph(
+          graph.nodes,
+          graph.edges ?? [],
+          entryKind,
+          triggerArg,
+          {
+            getScore: () => this.ensureHud(project).scoreValue,
+            getHp: () => this.ensureHud(project).hpCurrent,
+            hasItem: (name) => this.hasInventoryItem(project, name),
+            onAction: (node) =>
+              this.executeVisualScriptNodeAction(project, scene, entity, node),
+          }
+        );
+      }
     }
+  }
+
+  private executeVisualScriptNodeAction(
+    project: VoksaProject,
+    scene: Scene,
+    owner: EntityNode,
+    node: VisualScriptNode
+  ): void {
+    const mapKindToAction: Partial<
+      Record<VisualScriptNode['kind'], VisualEventRule['action']>
+    > = {
+      action_add_score: 'ADD_SCORE',
+      action_modify_hp: 'MODIFY_HP',
+      action_sfx: 'PLAY_SFX',
+      action_shake: 'SHAKE_CAMERA',
+      action_hitstop: 'HITSTOP',
+      action_burst: 'SPAWN_PARTICLE_BURST',
+      action_dialogue: 'START_DIALOGUE',
+      action_give_item: 'GIVE_ITEM',
+      action_teleport: 'TELEPORT_ENTITY',
+      action_anim_tag: 'SET_ANIMATION_TAG',
+      action_play_clip: 'PLAY_ANIMATION_CLIP',
+      action_log: 'LOG_MESSAGE',
+    };
+    const action = mapKindToAction[node.kind];
+    if (!action) return;
+    this.executeVisualRuleAction(project, scene, owner, {
+      id: node.id,
+      enabled: true,
+      trigger: 'onStart',
+      triggerParam: '',
+      action,
+      targetEntityId: node.param2?.trim() || 'self',
+      actionValue: node.param,
+    });
   }
 
   step(project: VoksaProject, input: RuntimeInputState, dt: number): void {
@@ -1407,6 +1481,16 @@ export class GameplayRuntime {
       if (plat) {
         const delta = this.stepMovingPlatform(entity, plat, dt);
         if (plat.carryPlayer !== false && (delta[0] !== 0 || delta[1] !== 0 || delta[2] !== 0)) {
+          platformCarryDeltas.set(entity.id, delta);
+        }
+      }
+      const pathComp = entity.components.find(
+        (c): c is PathFollowerComponent =>
+          c.type === 'PathFollower' && c.enabled && c.playing
+      );
+      if (pathComp && pathComp.points.length >= 2) {
+        const delta = this.stepPathFollower(entity, pathComp, dt);
+        if (delta[0] !== 0 || delta[1] !== 0 || delta[2] !== 0) {
           platformCarryDeltas.set(entity.id, delta);
         }
       }
@@ -2402,6 +2486,64 @@ export class GameplayRuntime {
       }
       sprite.playing = true;
     }
+  }
+
+  private stepPathFollower(
+    entity: EntityNode,
+    pathComp: PathFollowerComponent,
+    dt: number
+  ): Vec3 {
+    const sim = this.getSimState(entity.id);
+    if (!sim.pathOrigin) {
+      sim.pathOrigin = [...entity.transform.position];
+      sim.pathProgress = 0;
+      sim.pathDir = 1;
+    }
+
+    const closed = pathComp.mode === 'loop';
+    const totalLen = computePathLength(pathComp.points, pathComp.curve, closed);
+    const stepT = (Math.max(0.05, pathComp.speed || 2) * dt) / totalLen;
+
+    if (pathComp.mode === 'loop') {
+      sim.pathProgress = (sim.pathProgress + stepT) % 1;
+    } else if (pathComp.mode === 'pingpong') {
+      sim.pathProgress += stepT * sim.pathDir;
+      if (sim.pathProgress >= 1) {
+        sim.pathProgress = 1;
+        sim.pathDir = -1;
+      } else if (sim.pathProgress <= 0) {
+        sim.pathProgress = 0;
+        sim.pathDir = 1;
+      }
+    } else {
+      sim.pathProgress = Math.min(1, sim.pathProgress + stepT);
+    }
+
+    const sampled = samplePathPoint(
+      pathComp.points,
+      sim.pathProgress,
+      pathComp.curve,
+      closed
+    );
+    const ox = pathComp.relativeToStart ? sim.pathOrigin[0] : 0;
+    const oy = pathComp.relativeToStart ? sim.pathOrigin[1] : 0;
+    const oz = pathComp.relativeToStart ? sim.pathOrigin[2] : 0;
+    const prev = [...entity.transform.position] as Vec3;
+    const nextPos: Vec3 = [
+      ox + sampled.position[0],
+      oy + sampled.position[1],
+      oz + sampled.position[2],
+    ];
+    entity.transform.position = nextPos;
+
+    if (pathComp.orientToPath) {
+      const yawDeg =
+        (Math.atan2(sampled.tangent[0], sampled.tangent[2] || 0.0001) * 180) /
+        Math.PI;
+      entity.transform.rotation[1] = yawDeg;
+    }
+
+    return [nextPos[0] - prev[0], nextPos[1] - prev[1], nextPos[2] - prev[2]];
   }
 
   private stepCameraFollow(scene: Scene, dt: number): void {
